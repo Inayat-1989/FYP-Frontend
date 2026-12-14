@@ -1,0 +1,341 @@
+@import "tailwindcss";
+@import "./theme.css" layer(components);
+
+/* ==========================================================================
+   Pakistani Civic Emerald & Crisp White Design System
+   - Strict Font Consistency: Inter (400/500/600, tabular-nums) + Gulzar (Urdu Nastaliq 400)
+   - Strict 2-Radius Architecture: 6px controls/badges/tabs, 8px cards/panels/modals
+   - Themes: Crisp White Default | Admin Dark [data-theme="dark"] | Voter AAA [data-contrast="high"]
+   ========================================================================== */
+
+:root {
+  /* Crisp Neutral Surfaces (Linear / Stripe / Vercel Grade) */
+  --surface-canvas: #f8f9fa;
+  --surface-sidebar: #ffffff;
+  --surface-card: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f2f4f7;
+  --surface-hover: #eaecf0;
+  --surface-overlay: rgba(16, 24, 40, 0.45);
+
+  /* Crisp 1px Structural Hairlines */
+  --border-hairline: #e4e7ec;
+  --border-strong: #d0d5dd;
+  --border-width: 1px;
+
+  /* Neutral Charcoal Typography Ink */
+  --ink-primary: #101828;
+  --ink-secondary: #475467;
+  --ink-muted: #667085;
+  --ink-inverse: #ffffff;
+
+  /* Pakistani Civic Emerald Accent */
+  --brand-primary: #046a38;
+  --brand-primary-hover: #03542c;
+  --brand-primary-active: #024222;
+  --brand-primary-fg: #ffffff;
+  --brand-soft: #ecfdf3;
+  --brand-soft-border: #abefc6;
+  --brand-header: #046a38;
+  --brand-header-fg: #ffffff;
+  --brand-header-border: rgba(255, 255, 255, 0.16);
+
+  /* Restrained Semantic Status */
+  --status-success: #067647;
+  --status-success-soft: #ecfdf3;
+  --status-success-border: #abefc6;
+
+  --status-warning: #b54708;
+  --status-warning-soft: #fffaeb;
+  --status-warning-border: #fedf89;
+
+  --status-danger: #b42318;
+  --status-danger-hover: #912018;
+  --status-danger-soft: #fef3f2;
+  --status-danger-border: #fecdca;
+
+  --status-info: #0e7490;
+  --status-info-soft: #ecfeff;
+  --status-info-border: #a5f3fc;
+
+  /* Strict 2-Radius Sharp Geometry (NO mixed blobby pills) */
+  --radius-xs: 4px;
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-modal: 8px;
+  --radius-pill: 6px;
+
+  /* Tight Realistic Shadows */
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-control: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-card: 0 1px 3px rgba(16, 24, 40, 0.05), 0 1px 2px -1px rgba(16, 24, 40, 0.04);
+  --shadow-popover: 0 10px 24px -6px rgba(16, 24, 40, 0.12), 0 4px 8px -2px rgba(16, 24, 40, 0.05);
+  --shadow-modal: 0 20px 40px -12px rgba(16, 24, 40, 0.18), 0 4px 12px -2px rgba(16, 24, 40, 0.06);
+  --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #046a38;
+
+  /* Strict 1-Font English Consistency + Authentic Pakistani Nastaliq Urdu */
+  --font-display: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Inter", system-ui, -apple-system, sans-serif;
+  --font-urdu: "Gulzar", serif;
+
+  /* Accessibility Root Scale */
+  --booth-scale: 1;
+}
+
+/* Admin Dark Mode */
+[data-theme="dark"] {
+  --surface-canvas: #0c110e;
+  --surface-sidebar: #111814;
+  --surface-card: #151e19;
+  --surface-elevated: #1b2620;
+  --surface-subtle: #1c2721;
+  --surface-hover: #24332b;
+  --surface-overlay: rgba(0, 0, 0, 0.7);
+
+  --border-hairline: #25332b;
+  --border-strong: #35473d;
+
+  --ink-primary: #f2f4f7;
+  --ink-secondary: #98a2b3;
+  --ink-muted: #667085;
+  --ink-inverse: #0c110e;
+
+  --brand-primary: #10b981;
+  --brand-primary-hover: #059669;
+  --brand-primary-active: #047857;
+  --brand-primary-fg: #052e16;
+  --brand-soft: rgba(16, 185, 129, 0.12);
+  --brand-soft-border: rgba(16, 185, 129, 0.3);
+  --brand-header: #111814;
+  --brand-header-fg: #f2f4f7;
+  --brand-header-border: #25332b;
+
+  --status-success: #34d399;
+  --status-success-soft: rgba(16, 185, 129, 0.12);
+  --status-success-border: rgba(52, 211, 153, 0.28);
+
+  --status-warning: #fbbf24;
+  --status-warning-soft: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(251, 191, 36, 0.28);
+
+  --status-danger: #f87171;
+  --status-danger-hover: #ef4444;
+  --status-danger-soft: rgba(239, 68, 68, 0.14);
+  --status-danger-border: rgba(248, 113, 113, 0.3);
+
+  --status-info: #22d3ee;
+  --status-info-soft: rgba(6, 182, 212, 0.12);
+  --status-info-border: rgba(34, 211, 238, 0.28);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-popover: 0 12px 32px -4px rgba(0, 0, 0, 0.5);
+  --shadow-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.65);
+  --focus-ring: 0 0 0 2px #0c110e, 0 0 0 4px #10b981;
+}
+
+/* Voter AAA High-Contrast Mode */
+[data-contrast="high"] {
+  --surface-canvas: #000000;
+  --surface-sidebar: #000000;
+  --surface-card: #0a0a0a;
+  --surface-elevated: #141414;
+  --surface-subtle: #161616;
+  --surface-hover: #262626;
+  --surface-overlay: rgba(0, 0, 0, 0.88);
+
+  --border-hairline: #ffffff;
+  --border-strong: #ffd60a;
+  --border-width: 2px;
+
+  --ink-primary: #ffffff;
+  --ink-secondary: #f2f4f7;
+  --ink-muted: #d0d5dd;
+  --ink-inverse: #000000;
+
+  --brand-primary: #ffd60a;
+  --brand-primary-hover: #ffe44d;
+  --brand-primary-active: #eab308;
+  --brand-primary-fg: #000000;
+  --brand-soft: #1f1a00;
+  --brand-soft-border: #ffd60a;
+  --brand-header: #000000;
+  --brand-header-fg: #ffffff;
+  --brand-header-border: #ffd60a;
+
+  --status-success: #4ade80;
+  --status-success-soft: #052e16;
+  --status-success-border: #4ade80;
+
+  --status-warning: #ffd60a;
+  --status-warning-soft: #261f00;
+  --status-warning-border: #ffd60a;
+
+  --status-danger: #ff4d6d;
+  --status-danger-hover: #ff758f;
+  --status-danger-soft: #2d050e;
+  --status-danger-border: #ff4d6d;
+
+  --status-info: #38bdf8;
+  --status-info-soft: #031d2e;
+  --status-info-border: #38bdf8;
+
+  --shadow-xs: none;
+  --shadow-control: none;
+  --shadow-card: none;
+  --shadow-popover: 0 0 0 2px #ffffff;
+  --shadow-modal: 0 0 0 2px #ffd60a;
+  --focus-ring: 0 0 0 3px #000000, 0 0 0 6px #ffd60a;
+}
+
+/* Live Voter Text Scaling — applied at root <html> so EVERY rem-based English & Urdu size scales cleanly */
+html[data-scale="100"] {
+  font-size: 16px;
+}
+
+html[data-scale="125"] {
+  font-size: 19px;
+}
+
+html[data-scale="150"] {
+  font-size: 22px;
+}
+
+/* Fallback for scoped preview containers inside Admin Design System */
+div[data-scale="125"] {
+  zoom: 1.12;
+}
+
+div[data-scale="150"] {
+  zoom: 1.24;
+}
+
+@theme inline {
+  --color-canvas: var(--surface-canvas);
+  --color-sidebar: var(--surface-sidebar);
+  --color-card: var(--surface-card);
+  --color-elevated: var(--surface-elevated);
+  --color-subtle: var(--surface-subtle);
+  --color-surface-hover: var(--surface-hover);
+
+  --color-hairline: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+
+  --color-ink: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-inverse: var(--ink-inverse);
+
+  --color-brand: var(--brand-primary);
+  --color-brand-hover: var(--brand-primary-hover);
+  --color-brand-active: var(--brand-primary-active);
+  --color-brand-fg: var(--brand-primary-fg);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-border: var(--brand-soft-border);
+  --color-brand-header: var(--brand-header);
+  --color-brand-header-fg: var(--brand-header-fg);
+
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-success-border: var(--status-success-border);
+
+  --color-warning: var(--status-warning);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-warning-border: var(--status-warning-border);
+
+  --color-danger: var(--status-danger);
+  --color-danger-hover: var(--status-danger-hover);
+  --color-danger-soft: var(--status-danger-soft);
+  --color-danger-border: var(--status-danger-border);
+
+  --color-info: var(--status-info);
+  --color-info-soft: var(--status-info-soft);
+  --color-info-border: var(--status-info-border);
+
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-urdu: var(--font-urdu);
+
+  --radius-xs: var(--radius-xs);
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+  --radius-modal: var(--radius-modal);
+  --radius-pill: var(--radius-pill);
+}
+
+/* Global Clean Inter Typography */
+html,
+body {
+  margin: 0;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.ds-root {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+}
+
+/* Authentic Pakistani Nastaliq (Gulzar) — strictly weight 400 so strokes stay crisp & graceful */
+.font-urdu-text {
+  font-family: var(--font-urdu);
+  font-weight: 400 !important;
+  line-height: 2;
+  letter-spacing: 0 !important;
+  font-synthesis: none;
+}
+
+.ds-scaled {
+  font-size: calc(1rem * var(--booth-scale));
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-focus:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes dsShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ds-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface-subtle) 25%,
+    var(--surface-hover) 50%,
+    var(--surface-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: dsShimmer 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-skeleton {
+    animation: none;
+  }
+}
+
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

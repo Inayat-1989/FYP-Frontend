@@ -3,7 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Accessible E-Voting System</title>
+    <meta name="theme-color" content="#01411C" />
+    <title>Accessible E-Voting System · ای ووٹنگ سسٹم</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2301411C'/%3E%3Cpath d='M18.5 7.5a8.5 8.5 0 1 0 5.5 15 7 7 0 1 1-5.5-15Z' fill='%23ffffff'/%3E%3Ccircle cx='21.5' cy='12' r='1.7' fill='%23ffffff'/%3E%3C/svg%3E"
+    />
+    <script>
+      (function () {
+        try {
+          var path = window.location.pathname || "/";
+          var root = document.documentElement;
+          if (path.indexOf("/admin") === 0) {
+            var savedTheme = localStorage.getItem("evoting_admin_theme");
+            var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            if (savedTheme === "dark" || (savedTheme === "system" && prefersDark)) {
+              root.setAttribute("data-theme", "dark");
+            }
+          } else {
+            if (localStorage.getItem("evoting_booth_contrast") === "high") {
+              root.setAttribute("data-contrast", "high");
+            }
+            var savedScale = localStorage.getItem("evoting_booth_scale");
+            if (savedScale === "125" || savedScale === "150") {
+              root.setAttribute("data-scale", savedScale);
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
