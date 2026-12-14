@@ -1,13 +1,20 @@
+import { KeyRound, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import {
   changeOwnPin,
   fetchOwnSessions,
   revokeAllOwnSessions,
   revokeSession,
   type AdminSessionInfo,
-} from "../../api/accounts";
-import { ErrorBanner } from "../../components/StatusBadge";
-import { useAdminAuth } from "../../context/AdminAuthContext";
+} from "@/api/accounts";
+import { ErrorBanner } from "@/components/StatusBadge";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { useAdminAuth } from "@/context/AdminAuthContext";
+import { sanitizePinDigits } from "@/lib/validators";
 
 export function AdminSecurityPage() {
   const { user, session: currentSession, refreshProfile } = useAdminAuth();
@@ -16,12 +23,10 @@ export function AdminSecurityPage() {
   const [newPin, setNewPin] = useState("");
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<unknown>(null);
-  const [pinSuccess, setPinSuccess] = useState<string | null>(null);
 
   const [sessions, setSessions] = useState<AdminSessionInfo[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionError, setSessionError] = useState<unknown>(null);
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -43,14 +48,19 @@ export function AdminSecurityPage() {
   async function handlePinSubmit(event: FormEvent) {
     event.preventDefault();
     setPinError(null);
-    setPinSuccess(null);
+    if (currentPin.length < 4 || newPin.length < 4) {
+      setPinError(new Error("PIN must be 4 to 8 numeric digits."));
+      return;
+    }
+    if (currentPin === newPin) {
+      setPinError(new Error("New PIN must be different from your current PIN."));
+      return;
+    }
     setPinBusy(true);
     try {
       const res = await changeOwnPin({ current_pin: currentPin, new_pin: newPin });
-      setPinSuccess(
-        `${res.detail}${
-          res.revoked_sessions ? ` (${res.revoked_sessions} other active session(s) revoked)` : ""
-        }`,
+      toast.success(
+        `${res.detail}${res.revoked_sessions ? ` (${res.revoked_sessions} other session(s) signed out)` : ""}`,
       );
       setCurrentPin("");
       setNewPin("");
@@ -64,10 +74,9 @@ export function AdminSecurityPage() {
 
   async function handleRevokeSession(sessionId: string) {
     setSessionError(null);
-    setSessionNotice(null);
     try {
       const res = await revokeSession(sessionId);
-      setSessionNotice(res.detail);
+      toast.success(res.detail);
       await loadSessions();
     } catch (err) {
       setSessionError(err);
@@ -76,10 +85,9 @@ export function AdminSecurityPage() {
 
   async function handleRevokeAllOthers() {
     setSessionError(null);
-    setSessionNotice(null);
     try {
       const res = await revokeAllOwnSessions(false);
-      setSessionNotice(`${res.detail} (${res.revoked_sessions ?? 0} revoked)`);
+      toast.success(`${res.detail} (${res.revoked_sessions ?? 0} revoked)`);
       await loadSessions();
     } catch (err) {
       setSessionError(err);
@@ -87,144 +95,195 @@ export function AdminSecurityPage() {
   }
 
   return (
-    <>
+    <div className="space-y-5">
       <div>
-        <h1 style={{ margin: 0, fontSize: "1.45rem" }}>Account Security: PIN &amp; Active Sessions</h1>
-        <p className="card-subtitle">
-          Signed in as <strong>{user?.username}</strong> · OTP Delivery Email:{" "}
-          <span className="mono">{user?.effective_otp_email}</span>
+        <h1 className="text-lg font-semibold text-ink">PIN &amp; Sessions</h1>
+        <p className="text-xs text-ink-muted">
+          Signed in as <strong className="text-ink">{user?.username}</strong> · OTP Email:{" "}
+          <span className="text-ink-secondary">{user?.effective_otp_email}</span>
         </p>
       </div>
 
-      <section className="card" style={{ maxWidth: 560 }}>
-        <h2 className="card-title">Rotate Layer-3 Administrative PIN</h2>
-        <p className="card-subtitle" style={{ marginBottom: "1rem" }}>
-          Changing your PIN immediately revokes all other active sessions while keeping this browser signed in.
-        </p>
+      {/* Rotate PIN Card */}
+      <Card className="max-w-xl">
+        <CardHeader>
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <KeyRound className="size-4 text-brand" />
+              <span>Change Security PIN</span>
+            </CardTitle>
+            <CardDescription>
+              Updating your PIN signs out all other active sessions while keeping this browser signed in.
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={(e) => void handlePinSubmit(e)} className="space-y-4">
+            <ErrorBanner error={pinError} />
 
-        <form className="form-grid" onSubmit={handlePinSubmit}>
-          <ErrorBanner error={pinError} />
-          {pinSuccess ? (
-            <div className="alert alert-success" role="status">
-              {pinSuccess}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="min-w-0 space-y-1.5">
+                <label htmlFor="sec-current-pin" className="block text-xs font-medium text-ink-secondary">
+                  Current PIN
+                </label>
+                <input
+                  id="sec-current-pin"
+                  type="password"
+                  inputMode="numeric"
+                  minLength={4}
+                  maxLength={8}
+                  value={currentPin}
+                  onChange={(e) => {
+                    setCurrentPin(sanitizePinDigits(e.target.value));
+                    setPinError(null);
+                  }}
+                  required
+                  className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-sm tabular-nums text-ink focus:border-brand"
+                />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <label htmlFor="sec-new-pin" className="block text-xs font-medium text-ink-secondary">
+                  New PIN (4–8 digits)
+                </label>
+                <input
+                  id="sec-new-pin"
+                  type="password"
+                  inputMode="numeric"
+                  minLength={4}
+                  maxLength={8}
+                  value={newPin}
+                  onChange={(e) => {
+                    setNewPin(sanitizePinDigits(e.target.value));
+                    setPinError(null);
+                  }}
+                  required
+                  className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-sm tabular-nums text-ink focus:border-brand"
+                />
+              </div>
             </div>
-          ) : null}
 
-          <div className="form-row-2">
-            <div className="field">
-              <label htmlFor="sec-current-pin">Current PIN</label>
-              <input
-                id="sec-current-pin"
-                type="password"
-                inputMode="numeric"
-                minLength={4}
-                maxLength={8}
-                value={currentPin}
-                onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ""))}
-                required
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={pinBusy}
+                disabled={currentPin.length < 4 || newPin.length < 4}
+              >
+                Update PIN
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {/* Active Sessions Card */}
+      <Card>
+        <CardHeader>
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle>Active Sessions</CardTitle>
+              <CardDescription>Server-tracked sessions that can be revoked immediately.</CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<RefreshCw />}
+                loading={sessionsLoading}
+                onClick={() => void loadSessions()}
+              >
+                Refresh
+              </Button>
+              <Button
+                variant="danger-outline"
+                size="sm"
+                leftIcon={<LogOut />}
+                onClick={() => void handleRevokeAllOthers()}
+              >
+                Sign Out Other Sessions
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          <div className="px-5 pt-2">
+            <ErrorBanner error={sessionError} />
+          </div>
+
+          {sessionsLoading ? (
+            <div className="p-6 text-center text-xs text-ink-muted">Loading sessions...</div>
+          ) : sessions.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                icon={<ShieldCheck />}
+                title="No sessions found"
+                description="Active administrative login sessions will appear here."
               />
             </div>
-            <div className="field">
-              <label htmlFor="sec-new-pin">New PIN (4–8 digits)</label>
-              <input
-                id="sec-new-pin"
-                type="password"
-                inputMode="numeric"
-                minLength={4}
-                maxLength={8}
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-                required
-              />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="border-b border-hairline bg-subtle text-[11px] font-medium text-ink-muted">
+                  <tr>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Issued</th>
+                    <th className="px-4 py-2.5">Last Activity</th>
+                    <th className="px-4 py-2.5">Expires</th>
+                    <th className="px-4 py-2.5">IP Address</th>
+                    <th className="px-4 py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline">
+                  {sessions.map((item) => {
+                    const isCurrent = currentSession?.id === item.id;
+                    return (
+                      <tr key={item.id} className="hover:bg-subtle/40">
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {isCurrent ? (
+                            <Badge tone="brand" dot>
+                              Current Session
+                            </Badge>
+                          ) : item.is_active_session ? (
+                            <Badge tone="emerald">Active</Badge>
+                          ) : (
+                            <Badge tone="neutral">Revoked / Expired</Badge>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-ink-secondary tabular-nums">
+                          {new Date(item.issued_at).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-ink-secondary tabular-nums">
+                          {new Date(item.last_activity_at).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-ink-secondary tabular-nums">
+                          {new Date(item.expires_at).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-ink-muted tabular-nums">
+                          {item.ip_address || "—"}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          {item.is_active_session && !isCurrent ? (
+                            <Button
+                              variant="danger-outline"
+                              size="sm"
+                              onClick={() => void handleRevokeSession(item.id)}
+                            >
+                              Revoke
+                            </Button>
+                          ) : (
+                            <span className="text-[11px] text-ink-muted">{item.revocation_reason || "—"}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </div>
-
-          <div>
-            <button type="submit" className="btn btn-primary" disabled={pinBusy || currentPin.length < 4 || newPin.length < 4}>
-              {pinBusy ? "Updating PIN..." : "Update My PIN"}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">Your Admin Sessions</h2>
-            <p className="card-subtitle">Every 3-layer login session is tracked server-side and revocable.</p>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={handleRevokeAllOthers}>
-            Sign Out Other Sessions
-          </button>
-        </div>
-
-        <ErrorBanner error={sessionError} />
-        {sessionNotice ? (
-          <div className="alert alert-info" role="status" style={{ marginBottom: "0.75rem" }}>
-            {sessionNotice}
-          </div>
-        ) : null}
-
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Issued</th>
-                <th>Last Activity</th>
-                <th>Expires</th>
-                <th>IP Address</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessionsLoading ? (
-                <tr>
-                  <td colSpan={6}>Loading sessions...</td>
-                </tr>
-              ) : sessions.length === 0 ? (
-                <tr>
-                  <td colSpan={6}>No sessions found.</td>
-                </tr>
-              ) : (
-                sessions.map((item) => {
-                  const isCurrent = currentSession?.id === item.id;
-                  return (
-                    <tr key={item.id}>
-                      <td>
-                        {isCurrent ? (
-                          <span className="badge badge-primary">Current Session</span>
-                        ) : item.is_active_session ? (
-                          <span className="badge badge-success">Active</span>
-                        ) : (
-                          <span className="badge badge-neutral">Revoked / Expired</span>
-                        )}
-                      </td>
-                      <td>{new Date(item.issued_at).toLocaleString()}</td>
-                      <td>{new Date(item.last_activity_at).toLocaleString()}</td>
-                      <td>{new Date(item.expires_at).toLocaleString()}</td>
-                      <td className="mono">{item.ip_address || "—"}</td>
-                      <td>
-                        {item.is_active_session && !isCurrent ? (
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => handleRevokeSession(item.id)}
-                          >
-                            Revoke
-                          </button>
-                        ) : (
-                          <span className="field-hint">{item.revocation_reason || "—"}</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }

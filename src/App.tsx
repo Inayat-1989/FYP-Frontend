@@ -1,4 +1,5 @@
 import { MotionConfig } from "motion/react";
+import { useEffect } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ProtectedAdminRoute } from "./components/ProtectedAdminRoute";
@@ -9,9 +10,14 @@ import { BoothAccessibilityProvider } from "./context/BoothAccessibilityContext"
 import { ThemeProvider } from "./context/ThemeContext";
 import { AdminAccountsPage } from "./pages/admin/AdminAccountsPage";
 import { AdminAuditPage } from "./pages/admin/AdminAuditPage";
+import { AdminCandidatesPage } from "./pages/admin/AdminCandidatesPage";
 import { AdminDashboardPage } from "./pages/admin/AdminDashboardPage";
 import { AdminElectionsPage } from "./pages/admin/AdminElectionsPage";
+import { AdminElectoralSetupPage } from "./pages/admin/AdminElectoralSetupPage";
+import { AdminImportsPage } from "./pages/admin/AdminImportsPage";
 import { AdminLoginPage } from "./pages/admin/AdminLoginPage";
+import { AdminPollingPage } from "./pages/admin/AdminPollingPage";
+import { AdminResultsPage } from "./pages/admin/AdminResultsPage";
 import { AdminSecurityPage } from "./pages/admin/AdminSecurityPage";
 import { AdminShell } from "./pages/admin/AdminShell";
 import { AdminVotersPage } from "./pages/admin/AdminVotersPage";
@@ -44,6 +50,20 @@ function NotFoundPage() {
   );
 }
 
+function RouteTitleSync() {
+  const location = useLocation();
+  useEffect(() => {
+    if (location.pathname.startsWith("/admin")) {
+      document.title = "E-Voting Admin Panel";
+      document.documentElement.lang = "en";
+      document.documentElement.dir = "ltr";
+    } else {
+      document.title = "National E-Voting System";
+    }
+  }, [location.pathname]);
+  return null;
+}
+
 export function App() {
   return (
     <ErrorBoundary>
@@ -52,6 +72,7 @@ export function App() {
           <BoothAccessibilityProvider>
             <TooltipProvider>
               <BrowserRouter>
+                <RouteTitleSync />
                 <AdminAuthProvider>
                   <Routes>
                     <Route path="/" element={<GuidedPreVotingPage />} />
@@ -75,6 +96,11 @@ export function App() {
                     >
                       <Route index element={<AdminDashboardPage />} />
                       <Route path="elections" element={<AdminElectionsPage />} />
+                      <Route path="constituencies" element={<AdminElectoralSetupPage />} />
+                      <Route path="candidates" element={<AdminCandidatesPage />} />
+                      <Route path="polling" element={<AdminPollingPage />} />
+                      <Route path="imports" element={<AdminImportsPage />} />
+                      <Route path="results" element={<AdminResultsPage />} />
                       <Route path="voters" element={<AdminVotersPage />} />
                       <Route
                         path="accounts"

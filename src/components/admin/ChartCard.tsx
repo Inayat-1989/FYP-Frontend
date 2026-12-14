@@ -188,7 +188,7 @@ export function CivicDonutChart({ data }: { data: CategoryMetric[] }) {
                 />
                 <span className="truncate">{item.label}</span>
               </span>
-              <span className="font-mono font-semibold text-ink tabular-nums">
+              <span className="font-semibold text-ink tabular-nums">
                 {item.count} <span className="text-ink-muted">({pct}%)</span>
               </span>
             </div>

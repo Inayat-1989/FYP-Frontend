@@ -51,6 +51,8 @@ export class ApiError extends Error {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 const ADMIN_TOKEN_STORAGE_KEY = "evoting_admin_access_token";
+const ADMIN_REFRESH_STORAGE_KEY = "evoting_admin_refresh_token";
+let refreshInFlight: Promise<string | null> | null = null;
 
 export function getStoredAdminToken(): string | null {
   try {
@@ -72,6 +74,66 @@ export function setStoredAdminToken(token: string | null): void {
   }
 }
 
+export function getStoredAdminRefreshToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(ADMIN_REFRESH_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAdminRefreshToken(token: string | null): void {
+  try {
+    if (token) {
+      window.sessionStorage.setItem(ADMIN_REFRESH_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(ADMIN_REFRESH_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors; HttpOnly cookie still works.
+  }
+}
+
+export function clearStoredAdminTokens(): void {
+  setStoredAdminToken(null);
+  setStoredAdminRefreshToken(null);
+}
+
+async function trySilentAdminRefresh(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const storedRefresh = getStoredAdminRefreshToken();
+      const response = await fetch(`${API_BASE}/accounts/auth/refresh/`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(storedRefresh ? { refresh_token: storedRefresh } : {}),
+      });
+      if (!response.ok) {
+        clearStoredAdminTokens();
+        return null;
+      }
+      const data = (await response.json()) as { access_token?: string; refresh_token?: string };
+      if (data.access_token) {
+        setStoredAdminToken(data.access_token);
+      }
+      if (data.refresh_token) {
+        setStoredAdminRefreshToken(data.refresh_token);
+      }
+      return data.access_token ?? null;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
 export function buildQueryString(params?: Record<string, string | number | boolean | undefined | null>): string {
   if (!params) {
     return "";
@@ -86,11 +148,11 @@ export function buildQueryString(params?: Record<string, string | number | boole
   return encoded ? `?${encoded}` : "";
 }
 
-export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiRequest<T>(path: string, init?: RequestInit, allowRefreshRetry = true): Promise<T> {
   const token = getStoredAdminToken();
   const headers: Record<string, string> = {
     Accept: "application/json",
-    ...(init?.body ? { "Content-Type": "application/json" } : {}),
+    ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(init?.headers as Record<string, string> | undefined),
   };
@@ -123,6 +185,18 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
 
   if (!response.ok) {
     const envelope = (payload as Partial<ApiErrorEnvelope> | null)?.error;
+    if (
+      allowRefreshRetry &&
+      response.status === 401 &&
+      envelope?.code === "ADMIN_ACCESS_TOKEN_EXPIRED" &&
+      !path.startsWith("/accounts/auth/login/") &&
+      !path.startsWith("/accounts/auth/refresh/")
+    ) {
+      const refreshedToken = await trySilentAdminRefresh();
+      if (refreshedToken) {
+        return apiRequest<T>(path, init, false);
+      }
+    }
     throw new ApiError({
       status: response.status,
       code: envelope?.code ?? `HTTP_${response.status}`,

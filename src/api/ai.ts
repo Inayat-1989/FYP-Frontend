@@ -5,9 +5,11 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 
 export type AiScreenName =
   | "PRE_VOTING_LOGIN"
+  | "DASHBOARD"
   | "NA_BALLOT"
   | "PA_BALLOT"
   | "CONFIRMATION"
+  | "FINAL_REVIEW"
   | "RECEIPT";
 
 export interface AiHealthResponse {
@@ -35,9 +37,16 @@ export interface AiInterpretResponse {
   spoken_feedback_ur: string;
 }
 
+export interface AiConversationTurn {
+  role: "user" | "assistant";
+  text: string;
+}
+
 export interface AiAssistantRequest {
   question: string;
   language: TtsLanguage;
+  screen?: AiScreenName;
+  history?: AiConversationTurn[];
 }
 
 export interface AiAssistantResponse {

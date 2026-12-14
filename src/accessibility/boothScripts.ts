@@ -139,3 +139,153 @@ export function buildTypingIdleReminderScript(digitsEntered: number, lang: TtsLa
   }
   return null;
 }
+
+export interface BallotCandidateSpeechInput {
+  displayNumber: number;
+  fullNameEn: string;
+  fullNameUr: string;
+  partyNameEn: string;
+  partyNameUr: string;
+  symbolNameEn: string;
+  symbolNameUr: string;
+}
+
+export function buildVoterDashboardNarration(params: {
+  lang: TtsLanguage;
+  electionTitleEn: string;
+  electionTitleUr: string;
+  naCode: string;
+  paCode: string;
+  naDone: boolean;
+  paDone: boolean;
+}): string {
+  const { lang, electionTitleEn, electionTitleUr, naCode, paCode, naDone, paDone } = params;
+  if (naDone && paDone) {
+    return lang === "ur"
+      ? "آپ قومی اسمبلی اور صوبائی اسمبلی دونوں کے ووٹ پہلے ہی ڈال چکے ہیں۔ دس سیکنڈ میں خودکار لاگ آؤٹ ہو جائے گا، یا فوراً نکلنے کے لیے انٹر یا ایل دبائیں۔"
+      : "You have already cast both your National Assembly and Provincial Assembly votes. Signing out automatically in 10 seconds, or press Enter or L to sign out immediately.";
+  }
+  if (lang === "ur") {
+    return `خوش آمدید۔ ${electionTitleUr}۔ آپ کے حلقے ${naCode} اور ${paCode} ہیں۔ ووٹنگ شروع کرنے کے لیے انٹر دبائیں یا ووٹ دیں بولیں۔ سننے کے لیے آر دبائیں اور مدد کے لیے ایف ون دبائیں۔`;
+  }
+  return `Welcome to ${electionTitleEn}. Your constituencies are ${naCode} and ${paCode}. Press Enter or say Vote Now to begin voting. Press R to repeat or F1 for help.`;
+}
+
+export function buildBallotIntroNarration(params: {
+  lang: TtsLanguage;
+  assemblyType: "NATIONAL" | "PROVINCIAL";
+  constituencyCode: string;
+  candidateCount: number;
+}): string {
+  const { lang, assemblyType, constituencyCode, candidateCount } = params;
+  if (lang === "ur") {
+    const label = assemblyType === "NATIONAL" ? "قومی اسمبلی" : "صوبائی اسمبلی";
+    return `${label} حلقہ ${constituencyCode} کا بیلٹ پیپر۔ کل ${candidateCount} امیدوار ترتیب سے سنائے جائیں گے۔ کسی بھی وقت امیدوار کا نمبر بولیں یا کی بورڈ پر نمبر دبائیں۔`;
+  }
+  const label = assemblyType === "NATIONAL" ? "National Assembly" : "Provincial Assembly";
+  return `${label} ballot for constituency ${constituencyCode}. ${candidateCount} candidates will be read in randomized order. Speak a number or press keys 1 through ${candidateCount} at any time to select.`;
+}
+
+export function buildCandidateFullReadout(candidate: BallotCandidateSpeechInput, lang: TtsLanguage): string {
+  if (lang === "ur") {
+    const name = candidate.fullNameUr || candidate.fullNameEn;
+    const party = candidate.partyNameUr || candidate.partyNameEn || "آزاد امیدوار";
+    const symbol = candidate.symbolNameUr || candidate.symbolNameEn;
+    return `نمبر ${candidate.displayNumber}۔ امیدوار ${name}۔ جماعت ${party}۔ انتخابی نشان ${symbol}۔`;
+  }
+  const party = candidate.partyNameEn || "Independent";
+  return `Number ${candidate.displayNumber}. Candidate ${candidate.fullNameEn}. Party: ${party}. Electoral symbol: ${candidate.symbolNameEn}.`;
+}
+
+export function buildCandidateSelectedDraftScript(
+  candidate: BallotCandidateSpeechInput,
+  assemblyType: "NATIONAL" | "PROVINCIAL",
+  lang: TtsLanguage,
+): string {
+  if (lang === "ur") {
+    const label = assemblyType === "NATIONAL" ? "قومی اسمبلی" : "صوبائی اسمبلی";
+    const name = candidate.fullNameUr || candidate.fullNameEn;
+    const party = candidate.partyNameUr || candidate.partyNameEn || "آزاد امیدوار";
+    const symbol = candidate.symbolNameUr || candidate.symbolNameEn;
+    return `${label} کے لیے نمبر ${candidate.displayNumber}، ${name}، جماعت ${party}، نشان ${symbol} منتخب کیا گیا ہے۔ اس انتخاب کی تصدیق کے لیے انٹر دبائیں یا ہاں بولیں، یا تبدیلی کے لیے دوسرا نمبر منتخب کریں۔`;
+  }
+  const label = assemblyType === "NATIONAL" ? "National Assembly" : "Provincial Assembly";
+  return `Selected number ${candidate.displayNumber} for ${label}: ${candidate.fullNameEn}, ${candidate.partyNameEn || "Independent"}, symbol ${candidate.symbolNameEn}. Press Enter or say Confirm to lock this choice, or pick another number to change.`;
+}
+
+export function buildAssemblyConfirmPrompt(
+  candidate: BallotCandidateSpeechInput,
+  assemblyType: "NATIONAL" | "PROVINCIAL",
+  lang: TtsLanguage,
+): string {
+  if (lang === "ur") {
+    const label = assemblyType === "NATIONAL" ? "قومی اسمبلی" : "صوبائی اسمبلی";
+    const nextHint =
+      assemblyType === "NATIONAL"
+        ? "آگے صوبائی اسمبلی کے ووٹ پر جانے کے لیے انٹر دبائیں یا ہاں بولیں"
+        : "حتمی جائزے پر جانے کے لیے انٹر دبائیں یا ہاں بولیں";
+    const name = candidate.fullNameUr || candidate.fullNameEn;
+    const party = candidate.partyNameUr || candidate.partyNameEn || "آزاد امیدوار";
+    const symbol = candidate.symbolNameUr || candidate.symbolNameEn;
+    return `${label} کی تصدیق: نمبر ${candidate.displayNumber}، ${name}، جماعت ${party}، نشان ${symbol}۔ یہ ووٹ ابھی کاسٹ نہیں ہوگا۔ ${nextHint}۔ واپس جانے کے لیے اسکیپ دبائیں۔`;
+  }
+  const label = assemblyType === "NATIONAL" ? "National Assembly" : "Provincial Assembly";
+  const nextHint =
+    assemblyType === "NATIONAL"
+      ? "Press Enter or say Yes to confirm and continue to Provincial Assembly"
+      : "Press Enter or say Yes to confirm and continue to Final Review";
+  return `Confirm ${label} selection: Number ${candidate.displayNumber}, ${candidate.fullNameEn}, ${candidate.partyNameEn || "Independent"}, symbol ${candidate.symbolNameEn}. Your vote is not cast yet. ${nextHint}, or press Escape to change.`;
+}
+
+export function buildFinalCombinedReviewScript(params: {
+  lang: TtsLanguage;
+  naCandidate: BallotCandidateSpeechInput | null;
+  paCandidate: BallotCandidateSpeechInput | null;
+  naAlreadyCast: boolean;
+  paAlreadyCast: boolean;
+}): string {
+  const { lang, naCandidate, paCandidate, naAlreadyCast, paAlreadyCast } = params;
+  if (lang === "ur") {
+    const parts: string[] = ["حتمی تصدیق۔"];
+    if (naAlreadyCast) {
+      parts.push("قومی اسمبلی کا ووٹ پہلے ہی کاسٹ ہو چکا ہے۔");
+    } else if (naCandidate) {
+      parts.push(
+        `قومی اسمبلی کے لیے امیدوار ${naCandidate.fullNameUr || naCandidate.fullNameEn}، جماعت ${naCandidate.partyNameUr || naCandidate.partyNameEn}، نشان ${naCandidate.symbolNameUr || naCandidate.symbolNameEn}۔`,
+      );
+    }
+    if (paAlreadyCast) {
+      parts.push("صوبائی اسمبلی کا ووٹ پہلے ہی کاسٹ ہو چکا ہے۔");
+    } else if (paCandidate) {
+      parts.push(
+        `صوبائی اسمبلی کے لیے امیدوار ${paCandidate.fullNameUr || paCandidate.fullNameEn}، جماعت ${paCandidate.partyNameUr || paCandidate.partyNameEn}، نشان ${paCandidate.symbolNameUr || paCandidate.symbolNameEn}۔`,
+      );
+    }
+    parts.push("کیا آپ اپنا حتمی ووٹ کاسٹ کرنا چاہتے ہیں؟ کاسٹ کرنے کے لیے انٹر دبائیں یا ہاں بولیں، یا تبدیلی کے لیے اسکیپ دبائیں۔");
+    return parts.join(" ");
+  }
+
+  const parts: string[] = ["Final review."];
+  if (naAlreadyCast) {
+    parts.push("Your National Assembly vote is already cast.");
+  } else if (naCandidate) {
+    parts.push(
+      `For National Assembly: ${naCandidate.fullNameEn}, ${naCandidate.partyNameEn || "Independent"}, symbol ${naCandidate.symbolNameEn}.`,
+    );
+  }
+  if (paAlreadyCast) {
+    parts.push("Your Provincial Assembly vote is already cast.");
+  } else if (paCandidate) {
+    parts.push(
+      `For Provincial Assembly: ${paCandidate.fullNameEn}, ${paCandidate.partyNameEn || "Independent"}, symbol ${paCandidate.symbolNameEn}.`,
+    );
+  }
+  parts.push("Confirm to cast your anonymous ballot? Press Enter or say Yes to cast, or press Escape to go back and change.");
+  return parts.join(" ");
+}
+
+export function buildVoteCastSuccessScript(lang: TtsLanguage): string {
+  return lang === "ur"
+    ? "شکریہ۔ آپ کا قومی اور صوبائی اسمبلی کا ووٹ مکمل رازداری کے ساتھ کامیابی سے کاسٹ ہو چکا ہے۔ حفاظتی وجوہات کی بنا پر دس سیکنڈ میں خودکار لاگ آؤٹ ہو جائے گا، یا فوراً باہر نکلنے کے لیے انٹر دبائیں۔"
+    : "Thank you. Your National Assembly and Provincial Assembly votes have been cast securely and anonymously. You will be signed out automatically in 10 seconds, or press Enter to exit now.";
+}

@@ -189,10 +189,12 @@ export function AdminLoginPage() {
                     id="admin-identifier"
                     label="Username or Email"
                     autoComplete="username"
+                    autoFocus
+                    maxLength={120}
                     placeholder="admin@example.com"
                     leadingIcon={<User />}
                     value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
+                    onChange={(e) => setIdentifier(e.target.value.slice(0, 120))}
                     required
                   />
 
@@ -201,10 +203,11 @@ export function AdminLoginPage() {
                     label="Password"
                     type="password"
                     autoComplete="current-password"
+                    maxLength={128}
                     placeholder="••••••••"
                     leadingIcon={<Lock />}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => setPassword(e.target.value.slice(0, 128))}
                     required
                   />
 
@@ -294,12 +297,13 @@ export function AdminLoginPage() {
                     label="PIN"
                     type="password"
                     inputMode="numeric"
+                    autoFocus
                     minLength={4}
                     maxLength={8}
                     placeholder="••••"
                     leadingIcon={<KeyRound />}
                     value={pin}
-                    onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
                     required
                   />
 

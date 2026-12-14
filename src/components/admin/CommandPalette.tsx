@@ -1,8 +1,12 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import {
+  Award,
+  BarChart3,
+  Building2,
   FileSpreadsheet,
   Fingerprint,
+  Landmark,
   LayoutDashboard,
   Moon,
   Palette,
@@ -10,6 +14,7 @@ import {
   Search,
   ShieldCheck,
   Sun,
+  Upload,
   Users,
   Vote,
 } from "lucide-react";
@@ -77,6 +82,21 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                 </CommandItem>
                 <CommandItem icon={<FileSpreadsheet />} onSelect={() => run(() => navigate("/admin/elections"))}>
                   Elections &amp; NA/PA Reconciliation
+                </CommandItem>
+                <CommandItem icon={<Landmark />} onSelect={() => run(() => navigate("/admin/constituencies"))}>
+                  Constituencies &amp; Block Mappings
+                </CommandItem>
+                <CommandItem icon={<Award />} onSelect={() => run(() => navigate("/admin/candidates"))}>
+                  Parties, Symbols &amp; Candidates
+                </CommandItem>
+                <CommandItem icon={<Building2 />} onSelect={() => run(() => navigate("/admin/polling"))}>
+                  Polling Stations &amp; Serial Ranges
+                </CommandItem>
+                <CommandItem icon={<Upload />} onSelect={() => run(() => navigate("/admin/imports"))}>
+                  CSV Data Imports &amp; Row Errors
+                </CommandItem>
+                <CommandItem icon={<BarChart3 />} onSelect={() => run(() => navigate("/admin/results"))}>
+                  Live Turnout &amp; Election Results
                 </CommandItem>
                 <CommandItem icon={<Fingerprint />} onSelect={() => run(() => navigate("/admin/voters"))}>
                   NADRA Citizens &amp; Biometric Enrollment

@@ -8,7 +8,12 @@ import {
   type AdminUser,
   type PinLoginResponse,
 } from "../api/accounts";
-import { getStoredAdminToken, setStoredAdminToken } from "../api/client";
+import {
+  clearStoredAdminTokens,
+  getStoredAdminToken,
+  setStoredAdminRefreshToken,
+  setStoredAdminToken,
+} from "../api/client";
 
 interface AdminAuthContextValue {
   user: AdminUser | null;
@@ -42,7 +47,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     } catch {
       setUser(null);
       setSession(null);
-      setStoredAdminToken(null);
+      clearStoredAdminTokens();
     } finally {
       setHasChecked(true);
     }
@@ -83,6 +88,9 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
 
   const completeLogin = useCallback(async (payload: PinLoginResponse) => {
     setStoredAdminToken(payload.access_token);
+    if (payload.refresh_token) {
+      setStoredAdminRefreshToken(payload.refresh_token);
+    }
     setUser(payload.user);
     setHasChecked(true);
     try {
@@ -100,7 +108,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore network/already-revoked errors during logout cleanup.
     } finally {
-      setStoredAdminToken(null);
+      clearStoredAdminTokens();
       setUser(null);
       setSession(null);
       setHasChecked(true);

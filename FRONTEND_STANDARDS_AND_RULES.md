@@ -71,9 +71,16 @@ frontend/src/
 
 ---
 
-## 4. Zero-Silence 3-Tier Priority Queue TTS Contract (Binding)
+## 4. Blind-User-First Design Mandate & Zero-Silence 3-Tier Priority Queue TTS Contract (Binding)
 
-> **Nothing on a voter screen happens in silence.** The voter interacts through headphones and must always know: *(1) what button/key they pressed, (2) what just happened or changed, (3) what is currently on screen / latest error, and (4) what to do next.*
+> **PERMANENT BINDING RULE — DESIGN EVERYTHING FOR A COMPLETELY BLIND VOTER.**
+> Every Voter Booth screen, button, transition, audio control, error, and session boundary MUST be designed assuming the voter has **zero vision and cannot use a mouse**. Visual styling serves low-vision voters and observers, never at the expense of blind operability.
+> - **100% Keyboard & Voice Parity for EVERY Control**: Every accessibility control in the Voter Booth header MUST have an always-active keyboard shortcut (working even while focused inside `#voter-cnic-entry`), a voice command, a visible `<Kbd>` hint badge, and immediate bilingual TTS confirmation:
+>   - `Tab` = Urdu ↔ English | `R` = Repeat current screen/error | `F1` = Voting Help Assistant | `M` = Microphone on/off
+>   - `V` = Mute / Unmute TTS | `[` = Volume Down | `]` = Volume Up | `S` = Speech Speed (`0.5x` → `1x` → `1.5x` → `2x`)
+>   - `H` = AAA High-Contrast Mode | `-` = Text Zoom Out | `+` / `=` = Text Zoom In | `L` = Sign Out (when authenticated)
+> - **Automatic Session Closure (Never Trap a Blind Voter)**: Both post-cast completion (`VoteReceiptView`) AND already-voted detection (`bothCast` on `VoterDashboardView`) MUST trigger an **automatic 10-second logout countdown** with immediate spoken bilingual announcement + instant `Enter` / `Esc` / `L` exit (plus an explicit Logout button on every authenticated screen). Session timer expiry (`00:00`) MUST also auto-logout immediately and announce closure cleanly.
+> - **Nothing on a voter screen happens in silence.** The voter interacts through headphones and must always know: *(1) what button/key they pressed, (2) what just happened or changed, (3) what is currently on screen / latest error, and (4) what to do next.*
 
 1. **Always Use `TtsQueueEngine` (`src/accessibility/ttsEngine.ts`) + `boothScripts.ts`**:
    - Never call raw `window.speechSynthesis` directly inside voter page components.
@@ -108,15 +115,27 @@ frontend/src/
 
 ---
 
-## 6. TypeScript, Admin Portal API & Security Rules
+## 6. TypeScript, Admin Portal Isolation, Strict Input Validation & Security Rules
 
-1. **Strict TypeScript Always**: `"strict": true`, `"noUnusedLocals": true`, `"noUnusedParameters": true`. Zero `any` for API responses. Every change MUST pass `docker exec evoting-frontend npm run build` (`tsc -b && vite build`) with **0 errors**.
-2. **Centralized Clients**:
-   - Admin calls go through `apiRequest<T>()` (`src/api/client.ts`) with `credentials: "include"` + Admin Bearer token (`evoting_admin_access_token`).
-   - Voter booth calls go through isolated `voterApiRequest<T>()` (`src/api/voters.ts`) with Voter Bearer token (`evoting_voter_access_token`) — never mix Admin and Voter tokens.
-   - Admin pages render structured backend `ApiError` (`accessibleMessage`, `details`, `code`, `requestId`) via `<ErrorBanner />`, use `PaginatedResponse<T>` (`10 / 25 / 50 / 100`), enforce 4-tier RBAC UI gating, and **never render Delete buttons** for protected entities (`US-003`).
-3. **Direct-Link Resilience**: Root `<ErrorBoundary>` + catch-all `<Route path="*" element={<NotFoundPage />} />` + route-scoped `AdminAuthContext` (zero unauthenticated 401 console noise on public voter routes).
-4. **Docker + Windows Vite Polling**: `vite.config.ts` MUST keep `server.watch: { usePolling: true, interval: 300 }` and `/api` proxied to `VITE_API_PROXY_TARGET`.
+1. **Strict Admin Portal Isolation (Zero Urdu, Zero Voter Chatbot, Security-First)**:
+   - Admin Portal (`/admin/*`) is **strictly English (`lang="en"`, `dir="ltr"`, `document.title = "E-Voting Admin Panel"`)** and **security-first** — NEVER mount `<VoiceAssistantSheet>`, `F1` chatbot shortcuts, TTS/STT engines, or Urdu UI copy on ANY `/admin/*` route (including `/admin/design-system`).
+   - All Admin pages MUST use the Unified Civic Emerald Tailwind v4 component library (`Card`, `Button`, `Badge`, `Drawer`, `KpiStatCard`, `ChartCard`) with `min-w-0` on grid/flex inputs and wrapping action groups — NEVER legacy `.card`/`.btn`/`.data-table` CSS or overflowing action rows.
+2. **Strict Client-Side & Server-Side Input Validation (`src/lib/validators.ts` — Binding)**:
+   - Every Admin form MUST sanitize and validate inputs live before submission:
+     - **CNIC**: Digits only, strictly capped at **13 digits**, auto-masked `XXXXX-XXXXXXX-X` (`maxLength={15}`) with live `X / 13` counter.
+     - **Names & Locations**: Alphabetic characters only for English names/cities/districts; Urdu/Arabic Unicode script (`dir="rtl"`) for Urdu names; strict dropdown for Pakistan Provinces.
+     - **Serial Numbers**: Strictly positive integers (`1..999999`), rejecting letters/negatives/zero.
+     - **Election Codes & Schedules**: Uppercase `[A-Z0-9_-]` (3–40 chars); `scheduled_end_at` MUST be strictly after `scheduled_start_at`.
+     - **Admin Accounts & PINs**: Username `[A-Za-z0-9._-]` (3–40 chars), valid email format, password `10–128` chars, numeric PIN `4–8` digits (and `newPin !== currentPin` on rotation).
+     - **CSV Uploads**: Validate `.csv` extension, non-empty file, and `<= 10 MB` immediately on file pick.
+3. **Strict TypeScript Always**: `"strict": true`, `"noUnusedLocals": true`, `"noUnusedParameters": true`. Zero `any` for API responses. Every change MUST pass `docker exec evoting-frontend npm run build` (`tsc -b && vite build`) with **0 errors**.
+4. **Centralized Clients**:
+   - Admin calls go through `apiRequest<T>()` (`src/api/client.ts`, supporting both JSON and `FormData` multipart) with `credentials: "include"` + Admin Bearer token (`evoting_admin_access_token`).
+   - Voter booth calls go through isolated `voterApiRequest<T>()` (`src/api/voters.ts`) and `voting.ts` (with strictly unauthenticated `POST /api/v1/voting/ballots/`).
+   - Admin pages render clean plain-language `<ErrorBanner />` (zero raw error codes or `request_id` UUIDs), use `PaginatedResponse<T>` (`10 / 25 / 50 / 100`), enforce 4-tier RBAC UI gating, and **never render Delete buttons** for protected entities (`US-003`).
+5. **Direct-Link Resilience**: Root `<ErrorBoundary>` + catch-all `<Route path="*" element={<NotFoundPage />} />` + route-scoped `AdminAuthContext` (zero unauthenticated 401 console noise on public voter routes).
+6. **Ref-Stabilized Auto-Logout Timers**: Countdown `useEffect` intervals (`VoterDashboardView` already-voted 10s auto-logout and `VoteReceiptView` post-cast 10s auto-logout) MUST store callbacks in `useRef` so 1-second parent session ticks NEVER reset the interval.
+7. **Docker + Windows Vite Polling**: `vite.config.ts` MUST keep `server.watch: { usePolling: true, interval: 300 }` and `/api` proxied to `VITE_API_PROXY_TARGET`.
 
 ---
 
@@ -124,3 +143,22 @@ frontend/src/
 
 1. `docker exec evoting-frontend npm run build` (`tsc -b && vite build`) passes with **0 errors**.
 2. Live browser check on `http://localhost:5173/` confirms Pakistani Green & White palette, auto-focused `#voter-cnic-entry` + submit button completely visible in viewport, native Urdu `POST /api/v1/voters/auth/tts/` returning `200 audio/mpeg`, zero-silence digit/error/clear queue narration, `Tab` Urdu ↔ English switch retaining focus, and **0 uncaught console errors**.
+
+---
+
+## 8. Locked Post-Login Voter Journey & Ballot UX Contract (`/grill-me` Sign-Off — 2026-12-15)
+
+1. **Persistent Booth Shell (`BoothLayout`)**:
+   - All post-login voter steps share one persistent shell (`BoothHeader` with Countdown Timer, Language `Tab`, TTS Speed `0.5x–2x`, Mute/Volume, Text Scale `100/125/150%`, AAA High-Contrast `H`, Mic `M`, Logout + persistent `TtsQueueEngine` & `SttVoiceEngine`) so audio, voice capture, and timer never unmount or drop between steps.
+2. **Exact End-to-End Voter Flow**:
+   - **Login (`/`)**: CNIC (typed or spoken via voice) → Platform WebAuthn Fingerprint → block entry with bilingual TTS if both NA & PA votes are already `CAST` (`409 BOTH_VOTES_ALREADY_CAST`).
+   - **Minimal Voter Dashboard**: Clean minimal card showing Session Timer, NA & PA vote status badges, **Vote Now** CTA, Logout button, and page-specific background TTS.
+   - **Step 1 — National Assembly (NA) Ballot**: Randomized constituency candidates with randomized sequential numbering (`1..N`). Adaptive layout: **clean radio-selection rows** (or cards only when count is small enough to fit cleanly on screen). Every item displays **Number, Candidate Name, Party Name (or Independent), Party Flag, and Electoral Symbol**.
+   - **Interruptible Sequential TTS**: Auto-reads page intro, then reads candidates `1..N` sequentially with full details (**Number + Candidate Name + Party/Independent + Electoral Symbol**) and visual focus highlight; voter can interrupt at any moment via **Voice (calling number / AI Brain)**, **Keyboard (`1–9`, `ArrowUp/Down`, `Enter`)**, or **Mouse click**.
+   - **NA Draft → NA Confirm (NOT yet cast)**: Selecting sets NA to `DRAFT`; confirming NA sets NA to `CONFIRMED` and advances to PA (vote is NOT cast yet, enabling free back-and-forth navigation).
+   - **Step 2 — Provincial Assembly (PA) Ballot**: Identical randomized candidate experience (`DRAFT` → `CONFIRMED`, NOT yet cast).
+   - **Step 3 — Final Combined NA + PA Review & Cast**: Reads back BOTH confirmed choices together (NA candidate + PA candidate) and asks for final confirmation. Confirming executes RSA blind-sign + unblind + anonymous cast for both ballots (`CONFIRMED` → `CAST`). Declining / going back keeps selections in `CONFIRMED` state and allows navigating back and forth to change either choice.
+   - **Completion / Receipt Screen**: Clean anonymous confirmation screen (**zero candidate names displayed for privacy**), warm bilingual confirmation TTS + success earcon, and a **10-second auto-logout countdown** with an immediate **"Exit Now (`Enter`)"** button returning cleanly to `/` for the next voter.
+3. **Visual Chrome & Privacy Rule**:
+   - **Top 3-Step Progress Bar** (`1. National Assembly (NA)` → `2. Provincial Assembly (PA)` → `3. Final Review & Cast`) with live `Pending` / `Draft` / `Confirmed` / `Cast` badges + **Sticky Bottom Action Bar** with large `Back (Esc)`, `Repeat (R)`, and `Confirm / Continue (Enter / Space)` buttons.
+   - **Zero `sessionStorage` / `localStorage` for Candidate Picks**: Selected candidate objects live strictly in React in-memory state (never persisted to browser storage to prevent script/extension snooping; wiped on Cast, Logout, or Timer Expiry). Backend tracks only anonymous status (`NULL` / `DRAFT` / `CONFIRMED` / `CAST`) per assembly for auditability & turnout reconciliation with zero candidate linkage (`ADR-012`).

@@ -66,7 +66,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
             heightClass,
             leadingIcon ? "ps-8.5" : "px-3",
             isPassword || trailingSlot ? "pe-8.5" : "pe-3",
-            mono && "font-mono tabular-nums tracking-wide",
+            mono && "tabular-nums tracking-wide",
             "disabled:cursor-not-allowed disabled:bg-subtle disabled:opacity-60",
             className,
           )}

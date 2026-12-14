@@ -103,6 +103,7 @@ export class SttVoiceEngine {
   private interimTranscript = "";
   private lastTranscript = "";
   private errorMessage: string | null = null;
+  private consecutiveErrors = 0;
 
   private resumeTimer: number | null = null;
   private ttsUnsubscribe: (() => void) | null = null;
@@ -319,6 +320,7 @@ export class SttVoiceEngine {
     rec.onstart = () => {
       this.status = "listening";
       this.errorMessage = null;
+      this.consecutiveErrors = 0;
       this.emit();
     };
 
@@ -352,8 +354,12 @@ export class SttVoiceEngine {
         this.continuousWakeWord = false;
         this.errorMessage = "Microphone permission was denied in this browser.";
         playEarcon("error");
+      } else if (event.error === "audio-capture") {
+        this.consecutiveErrors += 1;
+        this.errorMessage = "No active microphone detected.";
       } else if (event.error !== "aborted" && event.error !== "no-speech") {
-        this.errorMessage = `Voice recognition error: ${event.error}`;
+        this.consecutiveErrors += 1;
+        this.errorMessage = `Voice recognition temporarily unavailable (${event.error}).`;
       }
       this.emit();
     };
@@ -361,12 +367,21 @@ export class SttVoiceEngine {
     rec.onend = () => {
       this.recognition = null;
       if (this.userRequestedActive && !this.ttsCurrentlySpeaking && this.continuousWakeWord) {
+        if (this.consecutiveErrors >= 5) {
+          this.status = "idle";
+          this.userRequestedActive = false;
+          this.continuousWakeWord = false;
+          this.emit();
+          return;
+        }
+        const backoffMs =
+          this.consecutiveErrors === 0 ? 250 : Math.min(8000, 750 * 2 ** (this.consecutiveErrors - 1));
         this.clearResumeTimer();
         this.resumeTimer = window.setTimeout(() => {
           if (this.userRequestedActive && !this.ttsCurrentlySpeaking) {
             this.startRecognitionInstance();
           }
-        }, 220);
+        }, backoffMs);
         return;
       }
 

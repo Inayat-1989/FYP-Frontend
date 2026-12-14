@@ -31,6 +31,7 @@ export interface AdminSessionInfo {
   username: string;
   issued_at: string;
   last_activity_at: string;
+  access_expires_at?: string | null;
   expires_at: string;
   revoked_at: string | null;
   revocation_reason: string;
@@ -56,8 +57,10 @@ export interface OtpVerifyResponse {
 
 export interface PinLoginResponse {
   access_token: string;
+  refresh_token: string;
   token_type: string;
   session_id: string;
+  access_expires_at: string;
   expires_at: string;
   user: AdminUser;
 }
@@ -125,6 +128,17 @@ export function verifyPin(payload: { challenge_token: string; pin: string }): Pr
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function refreshAdminToken(refreshToken?: string): Promise<PinLoginResponse> {
+  return apiRequest<PinLoginResponse>(
+    "/accounts/auth/refresh/",
+    {
+      method: "POST",
+      body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
+    },
+    false,
+  );
 }
 
 export function logoutAdmin(): Promise<AdminActionStatus> {

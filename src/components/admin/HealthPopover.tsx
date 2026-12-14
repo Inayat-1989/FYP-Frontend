@@ -36,7 +36,7 @@ export function HealthPopover() {
       <PopoverPrimitive.Trigger asChild>
         <button
           type="button"
-          className="ds-focus inline-flex items-center gap-2 rounded-[var(--radius-pill)] border border-hairline bg-card px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-border-strong cursor-pointer"
+          className="ds-focus inline-flex items-center gap-2 rounded-[var(--radius-control)] border border-hairline bg-card px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-border-strong cursor-pointer"
         >
           <span className="relative flex size-2">
             <span
@@ -96,8 +96,8 @@ export function HealthPopover() {
           {aiHealth ? (
             <div className="mt-3 rounded-[var(--radius-control)] border border-hairline bg-subtle/60 px-2.5 py-2 text-[11px] text-ink-secondary">
               Ballot transcript logging:{" "}
-              <strong className="font-mono text-success">
-                {aiHealth.ballot_transcript_logging ? "ON" : "DISABLED (ADR-012)"}
+              <strong className="font-semibold text-success">
+                {aiHealth.ballot_transcript_logging ? "Enabled" : "Disabled"}
               </strong>
             </div>
           ) : null}

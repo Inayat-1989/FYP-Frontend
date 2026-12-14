@@ -1,10 +1,15 @@
 import {
+  Award,
+  BarChart3,
+  Building2,
   Command as CommandIcon,
   ExternalLink,
   FileSpreadsheet,
   Fingerprint,
+  Landmark,
   LayoutDashboard,
   LogOut,
+  Menu,
   Moon,
   Palette,
   PanelLeftClose,
@@ -12,6 +17,7 @@ import {
   ScrollText,
   ShieldCheck,
   Sun,
+  Upload,
   Users,
   Vote,
 } from "lucide-react";
@@ -22,6 +28,7 @@ import { CommandPalette } from "@/components/admin/CommandPalette";
 import { HealthPopover } from "@/components/admin/HealthPopover";
 import { RoleBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/Button";
+import { Drawer } from "@/components/ui/Drawer";
 import { Kbd } from "@/components/ui/Kbd";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useAdminAuth } from "@/context/AdminAuthContext";
@@ -47,7 +54,12 @@ const NAV_GROUPS: Array<{ title: string; items: NavItemConfig[] }> = [
   {
     title: "Election Ops",
     items: [
-      { to: "/admin/elections", label: "Elections & Reconciliation", icon: <FileSpreadsheet /> },
+      { to: "/admin/elections", label: "Elections & Lifecycle", icon: <FileSpreadsheet /> },
+      { to: "/admin/constituencies", label: "Constituencies & Blocks", icon: <Landmark /> },
+      { to: "/admin/candidates", label: "Parties & Candidates", icon: <Award /> },
+      { to: "/admin/polling", label: "Polling & Serial Ranges", icon: <Building2 /> },
+      { to: "/admin/imports", label: "CSV Data Imports", icon: <Upload /> },
+      { to: "/admin/results", label: "Turnout & Results", icon: <BarChart3 /> },
       { to: "/admin/voters", label: "Citizens & Biometrics", icon: <Fingerprint /> },
     ],
   },
@@ -64,6 +76,11 @@ const NAV_GROUPS: Array<{ title: string; items: NavItemConfig[] }> = [
 const ROUTE_TITLES: Record<string, string> = {
   "/admin": "Dashboard",
   "/admin/elections": "Elections",
+  "/admin/constituencies": "Constituencies & Blocks",
+  "/admin/candidates": "Parties & Candidates",
+  "/admin/polling": "Polling & Serial Ranges",
+  "/admin/imports": "CSV Data Imports",
+  "/admin/results": "Turnout & Results",
   "/admin/voters": "Citizens & Biometrics",
   "/admin/accounts": "Admin Accounts",
   "/admin/audit": "Audit Log",
@@ -81,6 +98,7 @@ export function AdminShell() {
     return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "true";
   });
   const [commandOpen, setCommandOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
@@ -229,6 +247,14 @@ export function AdminShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-hairline bg-card/95 px-5 py-2.5 backdrop-blur-sm">
           <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="ds-focus inline-flex size-8 items-center justify-center rounded-[var(--radius-control)] border border-hairline bg-card text-ink hover:bg-subtle md:hidden cursor-pointer"
+            >
+              <Menu className="size-4" />
+            </button>
             <span className="text-xs text-ink-muted">Admin</span>
             <span className="text-xs text-border-strong">/</span>
             <span className="text-[13px] font-semibold text-ink">{pageTitle}</span>
@@ -280,6 +306,38 @@ export function AdminShell() {
           <Outlet />
         </main>
       </div>
+
+      {/* Mobile Navigation Drawer */}
+      <Drawer open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} title="E-Voting Admin Panel">
+        <nav className="space-y-4">
+          {NAV_GROUPS.map((group) => {
+            const visibleItems = group.items.filter((item) => !item.superAdminOnly || isSuperAdminOrAbove);
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={group.title} className="space-y-1">
+                <div className="px-2 text-[11px] font-medium text-ink-muted">{group.title}</div>
+                {visibleItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={({ isActive }) =>
+                      cn(
+                        "flex items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2 text-xs font-medium no-underline hover:no-underline",
+                        isActive ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-subtle hover:text-ink",
+                      )
+                    }
+                  >
+                    <span className="[&_svg]:size-4">{item.icon}</span>
+                    <span>{item.label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
+      </Drawer>
     </div>
   );
 }

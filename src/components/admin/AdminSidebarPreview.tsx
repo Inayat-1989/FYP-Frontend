@@ -142,13 +142,13 @@ export function AdminSidebarPreview() {
               collapsed && "justify-center px-0",
             )}
           >
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-soft font-mono text-[11px] font-bold text-brand">
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-brand-soft text-[11px] font-semibold text-brand">
               IU
             </div>
             {!collapsed ? (
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-semibold text-ink">inayat_admin</div>
-                <div className="truncate font-mono text-[10px] text-ink-muted">CREATOR_SUPERUSER</div>
+                <div className="truncate text-[10px] text-ink-muted tabular-nums">CREATOR_SUPERUSER</div>
               </div>
             ) : null}
           </div>

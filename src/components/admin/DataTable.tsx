@@ -162,7 +162,7 @@ export function DataTable<T>({
                     setPageSize(Number(e.target.value));
                     setPage(1);
                   }}
-                  className="ds-focus rounded-[var(--radius-xs)] border border-hairline bg-card px-1.5 py-0.5 font-mono text-xs text-ink"
+                  className="ds-focus rounded-[var(--radius-control)] border border-hairline bg-card px-1.5 py-0.5 text-xs tabular-nums text-ink"
                 >
                   {pageSizeOptions.map((opt) => (
                     <option key={opt} value={opt}>
@@ -183,7 +183,7 @@ export function DataTable<T>({
               >
                 <ChevronLeft />
               </Button>
-              <span className="px-2 font-mono text-xs tabular-nums">
+              <span className="px-2 text-xs tabular-nums">
                 {clampedPage} / {totalPages}
               </span>
               <Button

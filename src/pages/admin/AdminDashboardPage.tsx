@@ -1,11 +1,16 @@
 import {
   Activity,
   ArrowRight,
+  Award,
+  BarChart3,
+  Building2,
   FileSpreadsheet,
   Fingerprint,
+  Landmark,
   Lock,
   RefreshCw,
   ShieldCheck,
+  Upload,
   Users,
   Vote,
 } from "lucide-react";
@@ -73,7 +78,7 @@ export function AdminDashboardPage() {
       <ErrorBanner error={error} />
 
       {/* KPI Metrics Grid */}
-      <section aria-label="Key Performance Indicators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <section aria-label="Key Performance Indicators" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {loading && !electionsSummary ? (
           <>
             <KpiSkeleton />
@@ -130,6 +135,37 @@ export function AdminDashboardPage() {
             ) : null}
           </>
         )}
+      </section>
+
+      {/* Quick Operational Modules */}
+      <section aria-label="Quick Operations" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          { to: "/admin/constituencies", title: "Constituencies & Blocks", desc: "NA/PA seats & block mappings", icon: <Landmark className="size-4 text-brand" /> },
+          { to: "/admin/candidates", title: "Parties & Candidates", desc: "Symbols, Urdu TTS & nominations", icon: <Award className="size-4 text-brand" /> },
+          { to: "/admin/polling", title: "Polling & Serial Ranges", desc: "Stations & non-overlapping ranges", icon: <Building2 className="size-4 text-brand" /> },
+          { to: "/admin/imports", title: "CSV Data Imports", desc: "Upload, validate & promote CSVs", icon: <Upload className="size-4 text-brand" /> },
+          { to: "/admin/results", title: "Turnout & Results", desc: "Funnel, embargo & certified tallies", icon: <BarChart3 className="size-4 text-brand" /> },
+          { to: "/admin/voters", title: "Citizens & Biometrics", desc: "NADRA registry & fingerprints", icon: <Fingerprint className="size-4 text-brand" /> },
+          { to: "/admin/elections", title: "Elections & Lifecycle", desc: "Reconcile, schedule, open & close", icon: <FileSpreadsheet className="size-4 text-brand" /> },
+          { to: "/admin/security", title: "PIN & Sessions", desc: "Rotate PIN & revoke sessions", icon: <ShieldCheck className="size-4 text-brand" /> },
+        ].map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
+            className="ds-focus group flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-hairline bg-card p-3.5 transition-colors hover:border-brand/50 hover:bg-subtle/40 no-underline hover:no-underline"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-brand-soft">
+                {item.icon}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-xs font-semibold text-ink">{item.title}</div>
+                <div className="truncate text-[11px] text-ink-muted">{item.desc}</div>
+              </div>
+            </div>
+            <ArrowRight className="size-3.5 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
+          </Link>
+        ))}
       </section>
 
       {/* Interactive Recharts Analytics */}

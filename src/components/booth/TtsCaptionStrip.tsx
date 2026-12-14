@@ -70,9 +70,9 @@ export function TtsCaptionStrip({
             exit={{ opacity: 0, y: -3 }}
             transition={TRANSITION_FAST}
             className={cn(
-              "truncate text-xs text-ink-secondary",
+              "line-clamp-2 text-xs text-ink-secondary",
               isSpeaking && "text-ink",
-              isUrdu && "font-urdu-text text-sm leading-normal",
+              isUrdu && "font-urdu-text text-sm leading-relaxed",
             )}
           >
             {displayText}

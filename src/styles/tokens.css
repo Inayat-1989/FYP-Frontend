@@ -203,6 +203,11 @@ html[data-scale="150"] {
   font-size: 22px;
 }
 
+/* Photophobic / Low-Vision Screen Brightness Dimmer (B) */
+[data-brightness="dim"] {
+  filter: brightness(0.76) contrast(1.04);
+}
+
 /* Fallback for scoped preview containers inside Admin Design System */
 div[data-scale="125"] {
   zoom: 1.12;

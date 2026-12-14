@@ -85,7 +85,7 @@ export function KpiStatCard({
         {trend ? (
           <span
             className={cn(
-              "inline-flex items-center rounded-full px-1.5 py-0.5 font-mono text-[10.5px] font-medium",
+              "inline-flex items-center rounded-[var(--radius-control)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums",
               trend.positive === false ? "bg-danger-soft text-danger" : "bg-success-soft text-success",
             )}
           >

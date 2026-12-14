@@ -1,12 +1,10 @@
 import {
   AlertCircle,
-  CheckCircle2,
   CornerDownLeft,
   Fingerprint,
   HelpCircle,
   Info,
   Languages,
-  LogOut,
   Volume2,
   X,
 } from "lucide-react";
@@ -36,7 +34,7 @@ import { SttVoiceEngine, type SttSnapshot } from "@/accessibility/sttEngine";
 import { prewarmDigitClips } from "@/accessibility/tts";
 import { TtsQueueEngine, type TtsEngineSnapshot } from "@/accessibility/ttsEngine";
 import { performWebAuthnAuthentication } from "@/accessibility/webauthn";
-import { interpretVoiceUtterance } from "@/api/ai";
+import { interpretVoiceUtterance, type AiScreenName } from "@/api/ai";
 import { ApiError } from "@/api/client";
 import {
   fetchPreVotingGuidance,
@@ -54,11 +52,15 @@ import { BiometricScanRing } from "@/components/booth/BiometricScanRing";
 import { BoothHeader } from "@/components/booth/BoothHeader";
 import { TactileKeybar } from "@/components/booth/TactileKeybar";
 import { TtsCaptionStrip } from "@/components/booth/TtsCaptionStrip";
-import { VoiceAssistantSheet } from "@/components/booth/VoiceAssistantSheet";
+import { VoiceAssistantSheet, type VoiceAssistantSheetHandle } from "@/components/booth/VoiceAssistantSheet";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useBoothAccessibility } from "@/context/BoothAccessibilityContext";
 import { cn } from "@/lib/cn";
+import {
+  AuthenticatedVotingBooth,
+  type AuthenticatedVotingBoothHandle,
+} from "@/pages/voting/AuthenticatedVotingBooth";
 import { cardFadeVariants, errorShakeVariants } from "@/styles/motion";
 
 function formatCnicDisplay(rawDigits: string): string {
@@ -66,13 +68,6 @@ function formatCnicDisplay(rawDigits: string): string {
   if (digits.length <= 5) return digits;
   if (digits.length <= 12) return `${digits.slice(0, 5)}-${digits.slice(5)}`;
   return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`;
-}
-
-function formatCountdown(seconds: number): string {
-  const clamped = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 function resolveBilingualError(err: unknown, lang: PreferredLanguage): string {
@@ -153,6 +148,9 @@ export function GuidedPreVotingPage() {
 
   const cnicZoneRef = useRef<HTMLDivElement | null>(null);
   const cnicInputRef = useRef<HTMLInputElement | null>(null);
+  const votingBoothRef = useRef<AuthenticatedVotingBoothHandle | null>(null);
+  const assistantSheetRef = useRef<VoiceAssistantSheetHandle | null>(null);
+  const [activeAiScreen, setActiveAiScreen] = useState<AiScreenName>("PRE_VOTING_LOGIN");
   const languageRef = useRef<PreferredLanguage>(language);
   const guidanceRef = useRef<PreVotingGuidanceResponse | null>(null);
   const boothSessionRef = useRef<VoterSessionMeResponse | null>(null);
@@ -350,10 +348,20 @@ export function GuidedPreVotingPage() {
     if (!boothSession) return;
     const timer = window.setInterval(() => {
       setRemainingSeconds((prev) => {
+        if (prev === 61) {
+          const lang = languageRef.current;
+          const warnMsg =
+            lang === "ur"
+              ? "توجہ فرمائیں، آپ کے ووٹنگ سیشن میں صرف ایک منٹ باقی ہے۔"
+              : "Attention: one minute remaining in your voting session.";
+          playEarcon("tick");
+          ttsEngine.enqueue(warnMsg, lang, { priority: "CRITICAL", interrupt: true });
+        }
         if (prev <= 1) {
           window.clearInterval(timer);
           setStoredVoterToken(null);
           setBoothSession(null);
+          setActiveAiScreen("PRE_VOTING_LOGIN");
           const lang = languageRef.current;
           const expiredMsg =
             lang === "ur"
@@ -403,6 +411,10 @@ export function GuidedPreVotingPage() {
   }, [switchToLanguage]);
 
   const handleRepeatNow = useCallback(() => {
+    if (boothSessionRef.current && votingBoothRef.current) {
+      votingBoothRef.current.repeatCurrentScreen();
+      return;
+    }
     ttsEngine.repeatNow();
     focusAndScrollToCnic(false);
   }, [focusAndScrollToCnic, ttsEngine]);
@@ -432,6 +444,7 @@ export function GuidedPreVotingPage() {
       const next = nextRaw.replace(/\D/g, "").slice(0, 13);
       const lang = languageRef.current;
 
+      cnicDigitsRef.current = next;
       setCnicDigits(next);
       setFeedback(null);
       ttsEngine.clearLatestContext();
@@ -572,226 +585,42 @@ export function GuidedPreVotingPage() {
     [focusAndScrollToCnic, ttsEngine],
   );
 
-  const handleBoothLogout = async () => {
-    const lang = languageRef.current;
-    setLoggingOut(true);
-    ttsEngine.enqueue(buildButtonClickScript("SIGN_OUT", lang), lang, {
-      priority: "ACTION",
-      interrupt: true,
-    });
-    try {
-      await logoutVoterSession();
-    } catch {
-      // Ignore already-expired session errors during cleanup.
-    } finally {
-      setStoredVoterToken(null);
-      setBoothSession(null);
-      setRemainingSeconds(0);
-      setLoggingOut(false);
-      const loginDefault = buildLoginDefaultNarration(lang, guidanceRef.current);
-      ttsEngine.setDefaultMessage(loginDefault, lang);
-      const byeMsg =
-        lang === "ur"
-          ? "آپ کا ووٹنگ سیشن محفوظ طریقے سے بند ہو گیا ہے۔ اگلا ووٹر اپنا شناختی کارڈ نمبر درج کر سکتا ہے۔"
-          : "Your voting session has been closed safely. The next voter may enter their CNIC.";
-      setFeedback({ kind: "info", text: byeMsg });
-      ttsEngine.enqueue(byeMsg, lang, { priority: "CRITICAL", interrupt: true, clearPreviousLatest: true });
-      window.setTimeout(() => focusAndScrollToCnic(true), 20);
-    }
-  };
+  const handleBoothLogout = useCallback(
+    async (silent = false) => {
+      const lang = languageRef.current;
+      setLoggingOut(true);
+      if (!silent) {
+        ttsEngine.enqueue(buildButtonClickScript("SIGN_OUT", lang), lang, {
+          priority: "ACTION",
+          interrupt: true,
+        });
+      }
+      try {
+        await logoutVoterSession();
+      } catch {
+        // Ignore already-expired session errors during cleanup.
+      } finally {
+        setStoredVoterToken(null);
+        setBoothSession(null);
+        setActiveAiScreen("PRE_VOTING_LOGIN");
+        setCnicDigits("");
+        setRemainingSeconds(0);
+        setLoggingOut(false);
+        const loginDefault = buildLoginDefaultNarration(lang, guidanceRef.current);
+        ttsEngine.setDefaultMessage(loginDefault, lang);
+        const byeMsg =
+          lang === "ur"
+            ? "آپ کا ووٹنگ سیشن محفوظ طریقے سے بند ہو گیا ہے۔ اگلا ووٹر اپنا شناختی کارڈ نمبر درج کر سکتا ہے۔"
+            : "Your voting session has been closed safely. The next voter may enter their CNIC.";
+        setFeedback({ kind: "info", text: byeMsg });
+        ttsEngine.enqueue(byeMsg, lang, { priority: "CRITICAL", interrupt: true, clearPreviousLatest: true });
+        window.setTimeout(() => focusAndScrollToCnic(true), 20);
+      }
+    },
+    [focusAndScrollToCnic, ttsEngine],
+  );
 
-  // Dedicated CNIC input key handling: zero-silence coverage for EVERY key press
-  const handleToggleMic = useCallback(() => {
-    const snap = sttEngine.getSnapshot();
-    const currentlyActive =
-      snap.status === "listening" || snap.status === "paused_for_tts" || snap.status === "processing";
-    const lang = languageRef.current;
-    if (currentlyActive) {
-      sttEngine.setContinuousWakeWord(false);
-      sttEngine.stopListening();
-      const msg = lang === "ur" ? "مائیک بند کر دیا گیا۔" : "Microphone paused.";
-      ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "mic-ctrl" });
-    } else {
-      sttEngine.setContinuousWakeWord(true);
-      const msg =
-        lang === "ur"
-          ? "مائیک آن کر دیا گیا۔ اب آپ بول کر کنٹرول کر سکتے ہیں۔"
-          : "Microphone active. Voice commands enabled.";
-      ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "mic-ctrl" });
-    }
-    focusAndScrollToCnic(false);
-  }, [focusAndScrollToCnic, sttEngine, ttsEngine]);
-
-  const handleCnicInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    const lang = languageRef.current;
-    if (event.code === "Tab") {
-      event.preventDefault();
-      handleToggleLanguage();
-      return;
-    }
-    if (event.key === "F1") {
-      event.preventDefault();
-      setAssistantOpen((o) => !o);
-      return;
-    }
-    if (event.code === "KeyR" && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      handleRepeatNow();
-      return;
-    }
-    if (event.code === "KeyH" && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      booth.toggleHighContrast();
-      playEarcon("tick");
-      return;
-    }
-    if (event.code === "KeyM" && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      handleToggleMic();
-      return;
-    }
-    if (event.code === "Escape") {
-      event.preventDefault();
-      handleCancelOrClear();
-      return;
-    }
-    if (event.key === "Backspace" && cnicDigitsRef.current.length === 0) {
-      event.preventDefault();
-      ttsEngine.enqueue(buildBackspaceScript(null, lang), lang, {
-        priority: "ACTION",
-        interrupt: true,
-        coalesceKey: "empty-backspace",
-      });
-      return;
-    }
-    if (/^[0-9]$/.test(event.key) && cnicDigitsRef.current.length >= 13) {
-      event.preventDefault();
-      ttsEngine.enqueue(buildCnicMaxLengthScript(lang), lang, {
-        priority: "ACTION",
-        interrupt: true,
-        coalesceKey: "invalid-key",
-      });
-      return;
-    }
-    if (
-      event.key.length === 1 &&
-      !/^[0-9-]$/.test(event.key) &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey
-    ) {
-      event.preventDefault();
-      playEarcon("error");
-      ttsEngine.enqueue(buildInvalidKeyScript(lang), lang, {
-        priority: "ACTION",
-        interrupt: true,
-        coalesceKey: "invalid-key",
-      });
-    }
-  };
-
-  const handleCnicInputBlur = () => {
-    window.setTimeout(() => {
-      if (boothSessionRef.current || phaseRef.current !== "cnic" || assistantOpenRef.current) return;
-      const active = document.activeElement as HTMLElement | null;
-      if (!active || active === document.body || active.tagName !== "BUTTON") {
-        cnicInputRef.current?.focus({ preventScroll: true });
-      }
-    }, 0);
-  };
-
-  // Global keyboard capture so shortcuts and digits work even if focus shifted briefly
-  useEffect(() => {
-    function onWindowKeyDown(event: KeyboardEvent) {
-      if (assistantOpenRef.current) return;
-      if (event.target === cnicInputRef.current) return;
-      if (event.code === "Tab") {
-        event.preventDefault();
-        handleToggleLanguage();
-        return;
-      }
-      if (event.key === "F1") {
-        event.preventDefault();
-        setAssistantOpen((o) => !o);
-        return;
-      }
-      if (event.code === "KeyR" && !event.ctrlKey && !event.metaKey) {
-        event.preventDefault();
-        handleRepeatNow();
-        return;
-      }
-      if (event.code === "KeyH" && !event.ctrlKey && !event.metaKey) {
-        event.preventDefault();
-        booth.toggleHighContrast();
-        playEarcon("tick");
-        return;
-      }
-      if (event.code === "KeyM" && !event.ctrlKey && !event.metaKey) {
-        event.preventDefault();
-        handleToggleMic();
-        return;
-      }
-      if (event.code === "Escape" && !boothSessionRef.current) {
-        event.preventDefault();
-        handleCancelOrClear();
-        return;
-      }
-      if (!boothSessionRef.current && phaseRef.current === "cnic" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const lang = languageRef.current;
-        if (/^[0-9]$/.test(event.key)) {
-          event.preventDefault();
-          if (cnicDigitsRef.current.length >= 13) {
-            ttsEngine.enqueue(buildCnicMaxLengthScript(lang), lang, {
-              priority: "ACTION",
-              interrupt: true,
-              coalesceKey: "invalid-key",
-            });
-          } else {
-            applyCnicDigitsUpdate(cnicDigitsRef.current + event.key);
-          }
-          focusAndScrollToCnic(false);
-        } else if (event.key === "Backspace") {
-          event.preventDefault();
-          if (cnicDigitsRef.current.length === 0) {
-            ttsEngine.enqueue(buildBackspaceScript(null, lang), lang, {
-              priority: "ACTION",
-              interrupt: true,
-              coalesceKey: "empty-backspace",
-            });
-          } else {
-            applyCnicDigitsUpdate(cnicDigitsRef.current.slice(0, -1));
-          }
-          focusAndScrollToCnic(false);
-        } else if (event.key === "Enter" && (event.target as HTMLElement | null)?.tagName !== "BUTTON") {
-          event.preventDefault();
-          void handleVerifyCnicAndFingerprint();
-        } else if (event.key.length === 1 && !/^[0-9-]$/.test(event.key)) {
-          event.preventDefault();
-          playEarcon("error");
-          ttsEngine.enqueue(buildInvalidKeyScript(lang), lang, {
-            priority: "ACTION",
-            interrupt: true,
-            coalesceKey: "invalid-key",
-          });
-          focusAndScrollToCnic(false);
-        }
-      }
-    }
-    window.addEventListener("keydown", onWindowKeyDown);
-    return () => window.removeEventListener("keydown", onWindowKeyDown);
-  }, [
-    applyCnicDigitsUpdate,
-    booth,
-    focusAndScrollToCnic,
-    handleCancelOrClear,
-    handleRepeatNow,
-    handleToggleLanguage,
-    handleToggleMic,
-    handleVerifyCnicAndFingerprint,
-    ttsEngine,
-  ]);
-
-  // Spoken feedback helpers for every audio/zoom/mic control (blind-first zero-silence UX)
+  // Spoken feedback helpers for EVERY accessibility control (100% blind-first zero-silence UX)
   const handleToggleMute = useCallback(() => {
     const nextMuted = booth.toggleMuted();
     const lang = languageRef.current;
@@ -858,7 +687,278 @@ export function GuidedPreVotingPage() {
     focusAndScrollToCnic(false);
   }, [booth, focusAndScrollToCnic, ttsEngine]);
 
-  // Wire voice command interpretation via /api/v1/ai/interpret/
+  const handleToggleHighContrast = useCallback(() => {
+    const next = booth.toggleHighContrast();
+    playEarcon("tick");
+    const lang = languageRef.current;
+    const msg =
+      lang === "ur"
+        ? next
+          ? "ہائی کنٹراسٹ موڈ آن ہو گیا۔"
+          : "عام کلر موڈ بحال ہو گیا۔"
+        : next
+          ? "High contrast mode enabled."
+          : "Standard contrast restored.";
+    ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "audio-ctrl" });
+    focusAndScrollToCnic(false);
+  }, [booth, focusAndScrollToCnic, ttsEngine]);
+
+  const handleToggleBrightness = useCallback(() => {
+    const next = booth.toggleBrightness();
+    playEarcon("tick");
+    const lang = languageRef.current;
+    const msg =
+      lang === "ur"
+        ? next === "dim"
+          ? "اسکرین کی روشنی کم کر دی گئی۔"
+          : "اسکرین کی روشنی معمول پر بحال ہو گئی۔"
+        : next === "dim"
+          ? "Screen brightness dimmed."
+          : "Normal screen brightness restored.";
+    ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "audio-ctrl" });
+    focusAndScrollToCnic(false);
+  }, [booth, focusAndScrollToCnic, ttsEngine]);
+
+  // Dedicated CNIC input key handling: zero-silence coverage for EVERY key press
+  const handleToggleMic = useCallback(() => {
+    const snap = sttEngine.getSnapshot();
+    const currentlyActive =
+      snap.status === "listening" || snap.status === "paused_for_tts" || snap.status === "processing";
+    const lang = languageRef.current;
+    if (currentlyActive) {
+      sttEngine.setContinuousWakeWord(false);
+      sttEngine.stopListening();
+      const msg = lang === "ur" ? "مائیک بند کر دیا گیا۔" : "Microphone paused.";
+      ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "mic-ctrl" });
+    } else {
+      sttEngine.setContinuousWakeWord(true);
+      const msg =
+        lang === "ur"
+          ? "مائیک آن کر دیا گیا۔ اب آپ بول کر کنٹرول کر سکتے ہیں۔"
+          : "Microphone active. Voice commands enabled.";
+      ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "mic-ctrl" });
+    }
+    focusAndScrollToCnic(false);
+  }, [focusAndScrollToCnic, sttEngine, ttsEngine]);
+
+  // Unified blind-first accessibility keyboard dispatcher (works everywhere including inside #voter-cnic-entry)
+  const tryHandleAccessibilityShortcut = useCallback(
+    (event: {
+      code: string;
+      key: string;
+      ctrlKey: boolean;
+      metaKey: boolean;
+      altKey: boolean;
+      preventDefault: () => void;
+    }): boolean => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return false;
+      if (event.code === "Tab") {
+        event.preventDefault();
+        handleToggleLanguage();
+        return true;
+      }
+      if (event.key === "F1") {
+        event.preventDefault();
+        setAssistantOpen((o) => !o);
+        return true;
+      }
+      if (event.code === "KeyR") {
+        event.preventDefault();
+        handleRepeatNow();
+        return true;
+      }
+      if (event.code === "KeyV") {
+        event.preventDefault();
+        handleToggleMute();
+        return true;
+      }
+      if (event.code === "BracketLeft" || event.key === "[") {
+        event.preventDefault();
+        handleDecreaseVolume();
+        return true;
+      }
+      if (event.code === "BracketRight" || event.key === "]") {
+        event.preventDefault();
+        handleIncreaseVolume();
+        return true;
+      }
+      if (event.code === "KeyS") {
+        event.preventDefault();
+        handleCycleTtsRate();
+        return true;
+      }
+      if (event.code === "Minus" || event.code === "NumpadSubtract") {
+        event.preventDefault();
+        handleDecreaseTextScale();
+        return true;
+      }
+      if (event.code === "Equal" || event.code === "NumpadAdd" || event.key === "+") {
+        event.preventDefault();
+        handleIncreaseTextScale();
+        return true;
+      }
+      if (event.code === "KeyB") {
+        event.preventDefault();
+        handleToggleBrightness();
+        return true;
+      }
+      if (event.code === "KeyH") {
+        event.preventDefault();
+        handleToggleHighContrast();
+        return true;
+      }
+      if (event.code === "KeyM") {
+        event.preventDefault();
+        handleToggleMic();
+        return true;
+      }
+      return false;
+    },
+    [
+      handleCycleTtsRate,
+      handleDecreaseTextScale,
+      handleDecreaseVolume,
+      handleIncreaseTextScale,
+      handleIncreaseVolume,
+      handleRepeatNow,
+      handleToggleBrightness,
+      handleToggleHighContrast,
+      handleToggleLanguage,
+      handleToggleMic,
+      handleToggleMute,
+    ],
+  );
+
+  const handleCnicInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    const lang = languageRef.current;
+    if (tryHandleAccessibilityShortcut(event)) {
+      event.stopPropagation();
+      return;
+    }
+    if (event.code === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      handleCancelOrClear();
+      return;
+    }
+    if (event.key === "Backspace" && cnicDigitsRef.current.length === 0) {
+      event.preventDefault();
+      ttsEngine.enqueue(buildBackspaceScript(null, lang), lang, {
+        priority: "ACTION",
+        interrupt: true,
+        coalesceKey: "empty-backspace",
+      });
+      return;
+    }
+    if (/^[0-9]$/.test(event.key) && cnicDigitsRef.current.length >= 13) {
+      event.preventDefault();
+      ttsEngine.enqueue(buildCnicMaxLengthScript(lang), lang, {
+        priority: "ACTION",
+        interrupt: true,
+        coalesceKey: "invalid-key",
+      });
+      return;
+    }
+    if (
+      event.key.length === 1 &&
+      !/^[0-9]$/.test(event.key) &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      playEarcon("error");
+      ttsEngine.enqueue(buildInvalidKeyScript(lang), lang, {
+        priority: "ACTION",
+        interrupt: true,
+        coalesceKey: "invalid-key",
+      });
+    }
+  };
+
+  const handleCnicInputBlur = () => {
+    window.setTimeout(() => {
+      if (boothSessionRef.current || phaseRef.current !== "cnic" || assistantOpenRef.current) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || active.tagName !== "BUTTON") {
+        cnicInputRef.current?.focus({ preventScroll: true });
+      }
+    }, 0);
+  };
+
+  // Global keyboard capture so ALL accessibility shortcuts and digits work anywhere on the booth
+  useEffect(() => {
+    function onWindowKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
+      if (event.target === cnicInputRef.current) return;
+      if (assistantOpenRef.current) {
+        if (event.key === "F1") {
+          event.preventDefault();
+          setAssistantOpen(false);
+        }
+        return;
+      }
+      if (tryHandleAccessibilityShortcut(event)) {
+        return;
+      }
+      if (event.code === "Escape" && !boothSessionRef.current) {
+        event.preventDefault();
+        handleCancelOrClear();
+        return;
+      }
+      if (!boothSessionRef.current && phaseRef.current === "cnic" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const lang = languageRef.current;
+        if (/^[0-9]$/.test(event.key)) {
+          event.preventDefault();
+          if (cnicDigitsRef.current.length >= 13) {
+            ttsEngine.enqueue(buildCnicMaxLengthScript(lang), lang, {
+              priority: "ACTION",
+              interrupt: true,
+              coalesceKey: "invalid-key",
+            });
+          } else {
+            applyCnicDigitsUpdate(cnicDigitsRef.current + event.key);
+          }
+          focusAndScrollToCnic(false);
+        } else if (event.key === "Backspace") {
+          event.preventDefault();
+          if (cnicDigitsRef.current.length === 0) {
+            ttsEngine.enqueue(buildBackspaceScript(null, lang), lang, {
+              priority: "ACTION",
+              interrupt: true,
+              coalesceKey: "empty-backspace",
+            });
+          } else {
+            applyCnicDigitsUpdate(cnicDigitsRef.current.slice(0, -1));
+          }
+          focusAndScrollToCnic(false);
+        } else if (event.key === "Enter" && (event.target as HTMLElement | null)?.tagName !== "BUTTON") {
+          event.preventDefault();
+          void handleVerifyCnicAndFingerprint();
+        } else if (event.key.length === 1 && !/^[0-9]$/.test(event.key)) {
+          event.preventDefault();
+          playEarcon("error");
+          ttsEngine.enqueue(buildInvalidKeyScript(lang), lang, {
+            priority: "ACTION",
+            interrupt: true,
+            coalesceKey: "invalid-key",
+          });
+          focusAndScrollToCnic(false);
+        }
+      }
+    }
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [
+    applyCnicDigitsUpdate,
+    focusAndScrollToCnic,
+    handleCancelOrClear,
+    handleVerifyCnicAndFingerprint,
+    tryHandleAccessibilityShortcut,
+    ttsEngine,
+  ]);
+
+  // Wire voice command interpretation via /api/v1/ai/interpret/ + universal voice accessibility controls
   useEffect(() => {
     sttEngine.setCallbacks({
       onWakeWord: () => {
@@ -866,28 +966,93 @@ export function GuidedPreVotingPage() {
       },
       onFinalTranscript: (transcript) => {
         const lang = languageRef.current;
+        const lower = transcript.trim().toLowerCase();
+
+        // Universal blind-first voice accessibility commands (work from any screen when chat is closed)
+        if (!assistantOpenRef.current) {
+          if (/\b(mute|unmute|silence)\b/.test(lower) || lower.includes("میوٹ") || lower.includes("خاموش")) {
+            handleToggleMute();
+            return;
+          }
+          if (/\b(volume up|louder|increase volume)\b/.test(lower) || lower.includes("آواز تیز") || lower.includes("والیوم زیادہ")) {
+            handleIncreaseVolume();
+            return;
+          }
+          if (/\b(volume down|quieter|decrease volume|lower volume)\b/.test(lower) || lower.includes("آواز کم") || lower.includes("والیوم کم")) {
+            handleDecreaseVolume();
+            return;
+          }
+          if (/\b(speed|faster|slower|change speed)\b/.test(lower) || lower.includes("رفتار")) {
+            handleCycleTtsRate();
+            return;
+          }
+          if (/\b(zoom in|bigger text|larger text)\b/.test(lower) || lower.includes("زوم ان") || lower.includes("تحریر بڑی")) {
+            handleIncreaseTextScale();
+            return;
+          }
+          if (/\b(zoom out|smaller text)\b/.test(lower) || lower.includes("زوم آؤٹ") || lower.includes("تحریر چھوٹی")) {
+            handleDecreaseTextScale();
+            return;
+          }
+          if (/\b(high contrast|contrast)\b/.test(lower) || lower.includes("ہائی کنٹراسٹ")) {
+            handleToggleHighContrast();
+            return;
+          }
+          if (/\b(brightness|dim screen|brighter)\b/.test(lower) || lower.includes("روشنی")) {
+            handleToggleBrightness();
+            return;
+          }
+          if (boothSessionRef.current && (/\b(logout|log out|sign out|exit booth)\b/.test(lower) || lower.includes("لاگ آؤٹ"))) {
+            void handleBoothLogout();
+            return;
+          }
+        }
+
         void (async () => {
           sttEngine.setProcessing(true);
           try {
+            if (assistantOpenRef.current && assistantSheetRef.current) {
+              await assistantSheetRef.current.submitVoiceQuestion(transcript);
+              return;
+            }
+            if (boothSessionRef.current && votingBoothRef.current) {
+              await votingBoothRef.current.handleVoiceUtterance(transcript);
+              return;
+            }
             const res = await interpretVoiceUtterance({
               utterance: transcript,
               screen: "PRE_VOTING_LOGIN",
               language: lang,
             });
             const spoken = lang === "ur" ? res.spoken_feedback_ur : res.spoken_feedback_en;
+            const payloadDigits =
+              typeof res.payload?.cnic === "string"
+                ? res.payload.cnic
+                : typeof res.payload?.digits === "string"
+                  ? res.payload.digits
+                  : null;
+            if (payloadDigits && payloadDigits.replace(/\D/g, "").length > 0) {
+              const merged = `${cnicDigitsRef.current}${payloadDigits.replace(/\D/g, "")}`.slice(0, 13);
+              setCnicDigits(merged);
+              playEarcon("tick");
+              if (spoken) {
+                ttsEngine.enqueue(spoken, lang, { priority: "ACTION", interrupt: true, coalesceKey: "stt-reply" });
+              }
+              return;
+            }
             if (res.action === "REPEAT") {
               handleRepeatNow();
               return;
             }
-            if (res.action === "OPEN_HELP" || res.action === "HELP") {
+            if (res.action === "OPEN_HELP" || res.action === "HELP" || res.action === "OPEN_ASSISTANT" || res.action === "OPEN_CHATBOT") {
               setAssistantOpen(true);
-            } else if (res.action === "BACK" || res.action === "CANCEL" || res.action === "CLEAR") {
+            } else if (res.action === "BACK" || res.action === "CANCEL" || res.action === "CLEAR" || res.action === "CANCEL_CLEAR") {
               handleCancelOrClear();
               return;
             } else if (res.action === "CONFIRM" || res.action === "APPROVE") {
               void handleVerifyCnicAndFingerprint();
               return;
-            } else if (res.action === "SWITCH_LANGUAGE") {
+            } else if (res.action === "SWITCH_LANGUAGE" || res.action === "TOGGLE_LANGUAGE") {
               handleToggleLanguage();
               return;
             }
@@ -902,7 +1067,23 @@ export function GuidedPreVotingPage() {
         })();
       },
     });
-  }, [handleCancelOrClear, handleRepeatNow, handleToggleLanguage, handleVerifyCnicAndFingerprint, sttEngine, ttsEngine]);
+  }, [
+    handleBoothLogout,
+    handleCancelOrClear,
+    handleCycleTtsRate,
+    handleDecreaseTextScale,
+    handleDecreaseVolume,
+    handleIncreaseTextScale,
+    handleIncreaseVolume,
+    handleRepeatNow,
+    handleToggleBrightness,
+    handleToggleHighContrast,
+    handleToggleLanguage,
+    handleToggleMute,
+    handleVerifyCnicAndFingerprint,
+    sttEngine,
+    ttsEngine,
+  ]);
 
   const formattedCnic = formatCnicDisplay(cnicDigits);
   const electionClosed = guidanceLoaded && guidance !== null && !guidance.has_open_election;
@@ -911,6 +1092,7 @@ export function GuidedPreVotingPage() {
   return (
     <div
       data-contrast={booth.highContrast ? "high" : undefined}
+      data-brightness={booth.brightness === "dim" ? "dim" : undefined}
       data-scale={String(booth.textScale)}
       data-reduced-motion={booth.reducedMotion ? "true" : undefined}
       className="ds-root ds-scaled flex min-h-screen flex-col bg-canvas text-ink"
@@ -921,18 +1103,9 @@ export function GuidedPreVotingPage() {
         language={language}
         onLanguageChange={switchToLanguage}
         highContrast={booth.highContrast}
-        onToggleHighContrast={() => {
-          const next = booth.toggleHighContrast();
-          playEarcon("tick");
-          const msg = isUrdu
-            ? next
-              ? "ہائی کنٹراسٹ موڈ آن ہو گیا۔"
-              : "عام کلر موڈ بحال ہو گیا۔"
-            : next
-              ? "High contrast mode enabled."
-              : "Standard contrast restored.";
-          ttsEngine.enqueue(msg, language, { priority: "ACTION", interrupt: true, coalesceKey: "audio-ctrl" });
-        }}
+        onToggleHighContrast={handleToggleHighContrast}
+        brightness={booth.brightness}
+        onToggleBrightness={handleToggleBrightness}
         textScale={booth.textScale}
         onIncreaseTextScale={handleIncreaseTextScale}
         onDecreaseTextScale={handleDecreaseTextScale}
@@ -946,6 +1119,8 @@ export function GuidedPreVotingPage() {
         onDecreaseVolume={handleDecreaseVolume}
         sttStatus={sttSnap.status}
         onToggleMic={handleToggleMic}
+        onLogout={boothSession ? () => void handleBoothLogout() : undefined}
+        loggingOut={loggingOut}
       />
 
       <main
@@ -953,113 +1128,29 @@ export function GuidedPreVotingPage() {
         aria-label={isUrdu ? "ای ووٹنگ بوتھ" : "Accessible Voting Booth"}
         className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center gap-4 px-4 py-6 sm:px-6"
       >
+        {boothSession ? (
+          <div className="w-full max-w-4xl">
+            <AuthenticatedVotingBooth
+              ref={votingBoothRef}
+              language={language}
+              highContrast={booth.highContrast}
+              ttsEngine={ttsEngine}
+              remainingSeconds={remainingSeconds}
+              assistantOpen={assistantOpen}
+              onScreenChange={setActiveAiScreen}
+              onOpenAssistant={() => setAssistantOpen(true)}
+              onToggleLanguage={handleToggleLanguage}
+              onLogout={handleBoothLogout}
+              loggingOut={loggingOut}
+            />
+          </div>
+        ) : (
         <motion.section
           variants={cardFadeVariants}
           initial="initial"
           animate="animate"
-          className={cn(
-            "w-full rounded-[var(--radius-card)] border border-hairline bg-card shadow-[var(--shadow-card)]",
-            boothSession ? "max-w-2xl" : "max-w-[540px]",
-          )}
+          className="w-full max-w-[540px] rounded-[var(--radius-card)] border border-hairline bg-card shadow-[var(--shadow-card)]"
         >
-          {boothSession ? (
-            <div className="space-y-5 p-6">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-4">
-                <div>
-                  <Badge tone="emerald" dot>
-                    <span className={isUrdu ? "font-urdu-text text-xs leading-normal" : undefined}>
-                      {isUrdu ? "تصدیق مکمل" : "Identity Verified"}
-                    </span>
-                  </Badge>
-                  <h1
-                    className={cn(
-                      "mt-2 text-xl font-semibold tracking-[-0.015em] text-ink",
-                      isUrdu && "font-urdu-text text-2xl",
-                    )}
-                  >
-                    {isUrdu
-                      ? `خوش آمدید، ${boothSession.voter.citizen_name}`
-                      : `Welcome, ${boothSession.voter.citizen_name}`}
-                  </h1>
-                  <p className={cn("mt-1 text-sm text-ink-secondary", isUrdu && "font-urdu-text text-[15px]")}>
-                    {isUrdu
-                      ? "آپ کی شناختی کارڈ اور فنگر پرنٹ کی تصدیق مکمل ہو چکی ہے۔ آپ کا نجی ووٹنگ سیشن فعال ہے۔"
-                      : "Your CNIC and fingerprint have been verified. Your private voting session is active."}
-                  </p>
-                </div>
-                <CheckCircle2 className="size-6 shrink-0 text-success" />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3.5">
-                  <div className={cn("text-xs text-ink-muted", isUrdu && "font-urdu-text text-sm leading-normal")}>
-                    {isUrdu ? "قومی اسمبلی حلقہ" : "National Assembly"}
-                  </div>
-                  <div className="mt-1 text-lg font-semibold text-ink tabular-nums">
-                    {boothSession.voter.na_constituency_code}
-                  </div>
-                  <div className="mt-0.5 text-xs text-ink-muted">
-                    {boothSession.voter.na_polling_station_code ?? (isUrdu ? "تفویض شدہ" : "Assigned")}
-                  </div>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3.5">
-                  <div className={cn("text-xs text-ink-muted", isUrdu && "font-urdu-text text-sm leading-normal")}>
-                    {isUrdu ? "صوبائی اسمبلی حلقہ" : "Provincial Assembly"}
-                  </div>
-                  <div className="mt-1 text-lg font-semibold text-ink tabular-nums">
-                    {boothSession.voter.pa_constituency_code}
-                  </div>
-                  <div className="mt-0.5 text-xs text-ink-muted">
-                    {boothSession.voter.pa_polling_station_code ?? (isUrdu ? "تفویض شدہ" : "Assigned")}
-                  </div>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3.5">
-                  <div className={cn("text-xs text-ink-muted", isUrdu && "font-urdu-text text-sm leading-normal")}>
-                    {isUrdu ? "باقی وقت" : "Time Remaining"}
-                  </div>
-                  <div
-                    dir="ltr"
-                    className={cn(
-                      "mt-1 text-lg font-semibold tabular-nums",
-                      remainingSeconds < 120 ? "text-danger" : "text-brand",
-                    )}
-                  >
-                    {formatCountdown(remainingSeconds)}
-                  </div>
-                  <div dir="ltr" className="mt-0.5 text-xs text-ink-muted tabular-nums">
-                    {boothSession.voter.citizen_masked_cnic}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 border-t border-hairline pt-4">
-                <Button variant="secondary" size="md" leftIcon={<Volume2 />} onClick={handleRepeatNow}>
-                  <span className={isUrdu ? "font-urdu-text text-sm leading-normal" : undefined}>
-                    {isUrdu ? "ہدایات دوبارہ سنیں (R)" : "Repeat Guidance (R)"}
-                  </span>
-                </Button>
-                <Button
-                  variant="danger"
-                  size="md"
-                  loading={loggingOut}
-                  leftIcon={<LogOut />}
-                  onClick={() => void handleBoothLogout()}
-                >
-                  <span className={isUrdu ? "font-urdu-text text-sm leading-normal" : undefined}>
-                    {loggingOut
-                      ? isUrdu
-                        ? "سیشن بند کیا جا رہا ہے..."
-                        : "Closing session..."
-                      : isUrdu
-                        ? "ووٹنگ بوتھ بند کریں"
-                        : "Sign Out of Booth"}
-                  </span>
-                </Button>
-              </div>
-            </div>
-          ) : (
             <form onSubmit={(e) => void handleVerifyCnicAndFingerprint(e)} noValidate className="space-y-5 p-6">
               {/* Top Heading */}
               <div className="space-y-1.5">
@@ -1163,7 +1254,8 @@ export function GuidedPreVotingPage() {
                     autoComplete="off"
                     autoFocus
                     dir="ltr"
-                    placeholder="35202-1111111-1"
+                    maxLength={15}
+                    placeholder="xxxxx-xxxxxxx-x"
                     value={formattedCnic}
                     disabled={phase !== "cnic" || electionClosed}
                     onChange={(e) => applyCnicDigitsUpdate(e.target.value)}
@@ -1232,11 +1324,11 @@ export function GuidedPreVotingPage() {
                 ) : null}
               </div>
             </form>
-          )}
         </motion.section>
+        )}
 
         {/* Live TTS Subtitle Strip */}
-        <div className={cn("w-full", boothSession ? "max-w-2xl" : "max-w-[540px]")}>
+        <div className={cn("w-full", boothSession ? "max-w-4xl" : "max-w-[540px]")}>
           <TtsCaptionStrip
             text={ttsSnap.currentText}
             isSpeaking={ttsSnap.isSpeaking}
@@ -1246,7 +1338,8 @@ export function GuidedPreVotingPage() {
           />
         </div>
 
-        {/* Reactive ADR-022 Tactile Keyboard Bar */}
+        {/* Reactive ADR-022 Tactile Keyboard Bar (Login screen only; authenticated flow uses BallotActionBar) */}
+        {!boothSession ? (
         <div className="w-full max-w-2xl">
           <TactileKeybar
             dir={isUrdu ? "rtl" : "ltr"}
@@ -1290,21 +1383,30 @@ export function GuidedPreVotingPage() {
             ]}
           />
         </div>
+        ) : null}
       </main>
 
       <VoiceAssistantSheet
+        ref={assistantSheetRef}
         open={assistantOpen}
         onOpenChange={(open) => {
           setAssistantOpen(open);
           if (!open) {
+            const lang = languageRef.current;
+            const closedMsg =
+              lang === "ur"
+                ? "مددگار بند کر دیا گیا۔ آپ واپس ووٹنگ اسکرین پر ہیں۔"
+                : "Assistant closed. Returning to your voting screen.";
+            ttsEngine.enqueue(closedMsg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "assistant-close" });
             window.setTimeout(() => focusAndScrollToCnic(false), 30);
           }
         }}
         language={language}
+        screen={boothSession ? activeAiScreen : "PRE_VOTING_LOGIN"}
         sttStatus={sttSnap.status}
-        onToggleMic={() => sttEngine.toggleListening()}
+        onToggleMic={handleToggleMic}
         onSpeakReply={(reply, lang) => {
-          ttsEngine.enqueue(reply, lang, { priority: "ACTION", interrupt: true });
+          ttsEngine.enqueue(reply, lang, { priority: "CRITICAL", interrupt: true });
         }}
       />
     </div>

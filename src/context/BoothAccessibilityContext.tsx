@@ -3,6 +3,7 @@ import type { TtsLanguage } from "@/accessibility/tts";
 
 export type BoothTextScale = 100 | 125 | 150;
 export type BoothTtsRate = 0.5 | 1 | 1.5 | 2;
+export type BoothBrightness = "normal" | "dim";
 
 const TTS_RATE_ORDER: BoothTtsRate[] = [0.5, 1, 1.5, 2];
 
@@ -10,6 +11,7 @@ interface BoothAccessibilityContextValue {
   language: TtsLanguage;
   dir: "rtl" | "ltr";
   highContrast: boolean;
+  brightness: BoothBrightness;
   textScale: BoothTextScale;
   ttsRate: BoothTtsRate;
   volume: number;
@@ -20,6 +22,7 @@ interface BoothAccessibilityContextValue {
   toggleLanguage: () => TtsLanguage;
   setHighContrast: (enabled: boolean) => void;
   toggleHighContrast: () => boolean;
+  toggleBrightness: () => BoothBrightness;
   setTextScale: (scale: BoothTextScale) => void;
   cycleTextScale: () => BoothTextScale;
   increaseTextScale: () => BoothTextScale;
@@ -36,6 +39,7 @@ interface BoothAccessibilityContextValue {
 }
 
 const CONTRAST_KEY = "evoting_booth_contrast";
+const BRIGHTNESS_KEY = "evoting_booth_brightness";
 const SCALE_KEY = "evoting_booth_scale";
 const RATE_KEY = "evoting_booth_tts_rate";
 const VOLUME_KEY = "evoting_booth_volume";
@@ -45,6 +49,11 @@ const BoothAccessibilityContext = createContext<BoothAccessibilityContextValue |
 function readInitialContrast(): boolean {
   if (typeof window === "undefined") return false;
   return window.localStorage.getItem(CONTRAST_KEY) === "high";
+}
+
+function readInitialBrightness(): BoothBrightness {
+  if (typeof window === "undefined") return "normal";
+  return window.localStorage.getItem(BRIGHTNESS_KEY) === "dim" ? "dim" : "normal";
 }
 
 function readInitialScale(): BoothTextScale {
@@ -81,6 +90,7 @@ function readInitialReducedMotion(): boolean {
 export function BoothAccessibilityProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<TtsLanguage>("ur");
   const [highContrast, setHighContrastState] = useState<boolean>(readInitialContrast);
+  const [brightness, setBrightnessState] = useState<BoothBrightness>(readInitialBrightness);
   const [textScale, setTextScaleState] = useState<BoothTextScale>(readInitialScale);
   const [ttsRate, setTtsRateState] = useState<BoothTtsRate>(readInitialRate);
   const [volume, setVolumeState] = useState<number>(readInitialVolume);
@@ -115,6 +125,18 @@ export function BoothAccessibilityProvider({ children }: { children: ReactNode }
       next = !prev;
       if (typeof window !== "undefined") {
         window.localStorage.setItem(CONTRAST_KEY, next ? "high" : "standard");
+      }
+      return next;
+    });
+    return next;
+  }, []);
+
+  const toggleBrightness = useCallback((): BoothBrightness => {
+    let next: BoothBrightness = "normal";
+    setBrightnessState((prev) => {
+      next = prev === "normal" ? "dim" : "normal";
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(BRIGHTNESS_KEY, next);
       }
       return next;
     });
@@ -235,6 +257,7 @@ export function BoothAccessibilityProvider({ children }: { children: ReactNode }
       language,
       dir: language === "ur" ? "rtl" : "ltr",
       highContrast,
+      brightness,
       textScale,
       ttsRate,
       volume,
@@ -245,6 +268,7 @@ export function BoothAccessibilityProvider({ children }: { children: ReactNode }
       toggleLanguage,
       setHighContrast,
       toggleHighContrast,
+      toggleBrightness,
       setTextScale,
       cycleTextScale,
       increaseTextScale,
@@ -262,6 +286,7 @@ export function BoothAccessibilityProvider({ children }: { children: ReactNode }
     [
       language,
       highContrast,
+      brightness,
       textScale,
       ttsRate,
       volume,
@@ -272,6 +297,7 @@ export function BoothAccessibilityProvider({ children }: { children: ReactNode }
       toggleLanguage,
       setHighContrast,
       toggleHighContrast,
+      toggleBrightness,
       setTextScale,
       cycleTextScale,
       increaseTextScale,

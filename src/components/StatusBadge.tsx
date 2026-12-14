@@ -1,86 +1,54 @@
-import type { AdminRole } from "../api/accounts";
-import { ApiError } from "../api/client";
-import type { ElectionStatus } from "../api/elections";
+import { AlertCircle } from "lucide-react";
+import type { AdminRole } from "@/api/accounts";
+import { ApiError } from "@/api/client";
+import type { ElectionStatus } from "@/api/elections";
+import { Badge } from "@/components/ui/Badge";
 
 export function RoleBadge({ role }: { role: AdminRole | string }) {
-  const variant =
+  const tone =
     role === "CREATOR_SUPERUSER"
-      ? "badge-danger"
+      ? "crimson"
       : role === "SUPER_ADMIN"
-        ? "badge-primary"
+        ? "brand"
         : role === "ELECTION_MANAGER"
-          ? "badge-warning"
-          : "badge-neutral";
-  return <span className={`badge ${variant}`}>{role.replace(/_/g, " ")}</span>;
+          ? "amber"
+          : "neutral";
+  return <Badge tone={tone}>{role.replace(/_/g, " ")}</Badge>;
 }
 
 export function ElectionStatusBadge({ status }: { status: ElectionStatus | string }) {
-  const variant =
+  const tone =
     status === "OPEN" || status === "CERTIFIED"
-      ? "badge-success"
+      ? "emerald"
       : status === "SCHEDULED" || status === "TALLYING"
-        ? "badge-primary"
+        ? "brand"
         : status === "SUSPENDED" || status === "DRAFT"
-          ? "badge-warning"
-          : "badge-danger";
-  return <span className={`badge ${variant}`}>{status}</span>;
-}
-
-function formatErrorDetails(details: unknown): string[] {
-  if (!details || typeof details !== "object") {
-    return [];
-  }
-  const lines: string[] = [];
-  for (const [key, value] of Object.entries(details as Record<string, unknown>)) {
-    if (value === null || value === undefined || value === "") {
-      continue;
-    }
-    if (Array.isArray(value)) {
-      const rendered = value.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join("; ");
-      if (rendered) {
-        lines.push(`${key}: ${rendered}`);
-      }
-    } else if (typeof value === "object") {
-      lines.push(`${key}: ${JSON.stringify(value)}`);
-    } else {
-      lines.push(`${key}: ${String(value)}`);
-    }
-  }
-  return lines;
+          ? "amber"
+          : "crimson";
+  return (
+    <Badge tone={tone} dot={status === "OPEN"} pulse={status === "OPEN"}>
+      {status}
+    </Badge>
+  );
 }
 
 export function ErrorBanner({ error }: { error: unknown }) {
-  if (!error) {
-    return null;
-  }
-  if (error instanceof ApiError) {
-    const detailLines = formatErrorDetails(error.details);
-    return (
-      <div className="alert alert-error" role="alert">
-        <strong>{error.accessibleMessage}</strong>
-        {detailLines.length > 0 ? (
-          <ul style={{ margin: "0.4rem 0 0", paddingLeft: "1.15rem", fontSize: "0.82rem" }}>
-            {detailLines.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-        ) : null}
-        <div style={{ marginTop: "0.3rem", fontSize: "0.78rem", opacity: 0.85 }}>
-          Code: <span className="mono">{error.code}</span>
-          {error.requestId ? (
-            <>
-              {" "}
-              | Request ID: <span className="mono">{error.requestId}</span>
-            </>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
-  const msg = error instanceof Error ? error.message : String(error);
+  if (!error) return null;
+
+  const message =
+    error instanceof ApiError
+      ? error.accessibleMessage
+      : error instanceof Error
+        ? error.message
+        : String(error);
+
   return (
-    <div className="alert alert-error" role="alert">
-      {msg}
+    <div
+      role="alert"
+      className="flex items-start gap-2.5 rounded-[var(--radius-control)] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs font-medium text-danger"
+    >
+      <AlertCircle className="mt-0.5 size-4 shrink-0" />
+      <span className="break-words">{message}</span>
     </div>
   );
 }

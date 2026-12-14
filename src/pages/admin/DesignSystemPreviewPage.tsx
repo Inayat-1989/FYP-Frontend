@@ -1,35 +1,25 @@
 import {
   ArrowLeft,
   Bell,
-  Bot,
   CheckCircle2,
   Command as CommandIcon,
   Component,
-  CornerDownLeft,
   Fingerprint,
-  HelpCircle,
   Inbox,
   LayoutDashboard,
   Lock,
-  Mic,
   Moon,
   Palette,
   RotateCcw,
   Search,
   ShieldCheck,
-  Sparkles,
   Sun,
   Users,
-  Volume2,
   Vote,
-  X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { playEarcon, type EarconKind } from "@/accessibility/earcons";
-import { SttVoiceEngine, type SttSnapshot } from "@/accessibility/sttEngine";
-import { TtsQueueEngine, type TtsEngineSnapshot } from "@/accessibility/ttsEngine";
 import { AdminSidebarPreview } from "@/components/admin/AdminSidebarPreview";
 import {
   ChartCard,
@@ -43,11 +33,6 @@ import { CommandPalette } from "@/components/admin/CommandPalette";
 import { DataTable, type DataTableColumn } from "@/components/admin/DataTable";
 import { HealthPopover } from "@/components/admin/HealthPopover";
 import { KpiStatCard } from "@/components/admin/KpiStatCard";
-import { BiometricScanRing, type BiometricRingState } from "@/components/booth/BiometricScanRing";
-import { BoothHeader } from "@/components/booth/BoothHeader";
-import { TactileKeybar } from "@/components/booth/TactileKeybar";
-import { TtsCaptionStrip } from "@/components/booth/TtsCaptionStrip";
-import { VoiceAssistantSheet } from "@/components/booth/VoiceAssistantSheet";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -60,10 +45,8 @@ import { Kbd } from "@/components/ui/Kbd";
 import { SegmentedCodeInput } from "@/components/ui/SegmentedCodeInput";
 import { Select } from "@/components/ui/Select";
 import { KpiSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
-import { Switch } from "@/components/ui/Switch";
 import { SegmentedTabs, TabsContent } from "@/components/ui/Tabs";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { useBoothAccessibility } from "@/context/BoothAccessibilityContext";
 import { useAdminTheme } from "@/context/ThemeContext";
 import { cn } from "@/lib/cn";
 
@@ -173,7 +156,6 @@ const SWATCH_GROUPS = [
 
 export function DesignSystemPreviewPage() {
   const { resolvedTheme, toggleTheme } = useAdminTheme();
-  const booth = useBoothAccessibility();
 
   const [activeTab, setActiveTab] = useState("foundations");
   const [commandOpen, setCommandOpen] = useState(false);
@@ -190,28 +172,6 @@ export function DesignSystemPreviewPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [kpiSeed, setKpiSeed] = useState(1);
 
-  // Voter Booth Studio Demos
-  const [boothCnic, setBoothCnic] = useState("352021234");
-  const [biometricState, setBiometricState] = useState<BiometricRingState>("idle");
-  const [assistantOpen, setAssistantOpen] = useState(false);
-
-  // Live TTS + Half-Duplex STT Engines for Studio Tab
-  const ttsRef = useRef<TtsQueueEngine | null>(null);
-  if (ttsRef.current === null) {
-    ttsRef.current = new TtsQueueEngine();
-    ttsRef.current.setRepeatEnabled(false);
-  }
-  const ttsEngine = ttsRef.current;
-
-  const sttRef = useRef<SttVoiceEngine | null>(null);
-  if (sttRef.current === null) {
-    sttRef.current = new SttVoiceEngine();
-  }
-  const sttEngine = sttRef.current;
-
-  const [ttsSnap, setTtsSnap] = useState<TtsEngineSnapshot>(() => ttsEngine.getSnapshot());
-  const [sttSnap, setSttSnap] = useState<SttSnapshot>(() => sttEngine.getSnapshot());
-
   // Apply Admin data-theme cleanly while viewing this preview page
   useEffect(() => {
     const root = document.documentElement;
@@ -224,96 +184,6 @@ export function DesignSystemPreviewPage() {
       root.removeAttribute("data-theme");
     };
   }, [resolvedTheme]);
-
-  // Wire TTS + Half-Duplex STT subscriptions
-  useEffect(() => {
-    const unsubTts = ttsEngine.subscribe(setTtsSnap);
-    const unsubStt = sttEngine.subscribe(setSttSnap);
-    const unbindHalfDuplex = sttEngine.bindToTtsEngine(ttsEngine);
-
-    sttEngine.setCallbacks({
-      onWakeWord: (stripped) => {
-        setAssistantOpen(true);
-        toast.success("Wake-word detected", {
-          description: stripped ? `Opening Voice Assistant: "${stripped}"` : "Opening Voice Assistant",
-        });
-      },
-      onFinalTranscript: (transcript) => {
-        toast.info("STT Final Transcript (ephemeral)", { description: transcript });
-      },
-    });
-
-    return () => {
-      unsubTts();
-      unsubStt();
-      unbindHalfDuplex();
-      ttsEngine.destroy();
-      sttEngine.destroy();
-    };
-  }, [sttEngine, ttsEngine]);
-
-  useEffect(() => {
-    ttsEngine.setPlaybackRate(booth.ttsRate);
-  }, [booth.ttsRate, ttsEngine]);
-
-  useEffect(() => {
-    ttsEngine.setVolume(booth.volume);
-  }, [booth.volume, ttsEngine]);
-
-  useEffect(() => {
-    ttsEngine.setMuted(booth.muted);
-  }, [booth.muted, ttsEngine]);
-
-  useEffect(() => {
-    sttEngine.setLanguage(booth.language);
-  }, [booth.language, sttEngine]);
-
-  // Keyboard shortcuts while on the Voter Booth Studio tab
-  useEffect(() => {
-    if (activeTab !== "booth") return;
-    function onKeyDown(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      const inTextInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
-
-      if (event.key === "F1") {
-        event.preventDefault();
-        setAssistantOpen((o) => !o);
-        return;
-      }
-      if (!inTextInput && event.key.toLowerCase() === "h") {
-        event.preventDefault();
-        booth.toggleHighContrast();
-        playEarcon("tick");
-      }
-      if (!inTextInput && event.key.toLowerCase() === "m") {
-        event.preventDefault();
-        sttEngine.toggleListening();
-      }
-      if (!inTextInput && event.key.toLowerCase() === "r") {
-        event.preventDefault();
-        speakSampleBoothGuide();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  });
-
-  function speakSampleBoothGuide() {
-    const msg =
-      booth.language === "ur"
-        ? "پاکستان ای ووٹنگ بوتھ میں خوش آمدید۔ براہ کرم اپنا تیرہ ہندسوں کا شناختی کارڈ نمبر درج کریں اور انٹر دبائیں۔"
-        : "Welcome to the Pakistan Accessible E-Voting Booth. Please enter your 13-digit CNIC number and press Enter.";
-    ttsEngine.enqueue(msg, booth.language, { priority: "ACTION", interrupt: true });
-  }
-
-  function speakSampleCriticalError() {
-    const msg =
-      booth.language === "ur"
-        ? "براہ کرم مکمل تیرہ ہندسوں کا شناختی کارڈ نمبر درج کریں۔"
-        : "Please enter a complete 13-digit CNIC number before continuing.";
-    ttsEngine.enqueue(msg, booth.language, { priority: "CRITICAL", interrupt: true });
-    playEarcon("error");
-  }
 
   const filteredCitizens = SAMPLE_CITIZENS.filter((row) => {
     const q = searchQuery.trim().toLowerCase();
@@ -402,7 +272,7 @@ export function DesignSystemPreviewPage() {
                 <Badge tone="brand">Phase 1 · Refined</Badge>
               </div>
               <p className="text-[11px] text-ink-muted">
-                Pakistani Emerald &amp; Crisp White · Strict Inter + Gulzar Nastaliq · 6px/8px Sharp Geometry
+                Pakistani Emerald &amp; Crisp White · Strict Inter Typography · 6px/8px Sharp Geometry
               </p>
             </div>
           </div>
@@ -443,7 +313,6 @@ export function DesignSystemPreviewPage() {
             { value: "foundations", label: "Foundations & Colors", icon: <Palette /> },
             { value: "components", label: "Buttons, Inputs & Craft", icon: <Component /> },
             { value: "admin", label: "Admin Pro Patterns", icon: <LayoutDashboard /> },
-            { value: "booth", label: "Voter Booth & Voice Studio", icon: <Vote />, badge: "TTS/STT" },
           ]}
         >
           {/* ================================================================
@@ -524,36 +393,27 @@ export function DesignSystemPreviewPage() {
               <Card>
                 <CardHeader>
                   <div>
-                    <CardTitle>Pakistani Urdu Nastaliq Typography</CardTitle>
-                    <CardDescription>Gulzar — graceful modern Pakistani Nastaliq (true 400 weight, zero faux-bold)</CardDescription>
+                    <CardTitle>Architectural Corner Geometry</CardTitle>
+                    <CardDescription>Strict 2-radius scale across every Admin control and container</CardDescription>
                   </div>
-                  <Badge tone="brand">Default Booth Script</Badge>
+                  <Badge tone="brand">6px / 8px</Badge>
                 </CardHeader>
-                <CardContent dir="rtl" className="space-y-4">
+                <CardContent className="space-y-4">
                   <div className="space-y-1 border-b border-hairline pb-3">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted" dir="ltr">
-                      Gulzar Pakistani Nastaliq · Display
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                      Controls · 6px (--radius-control)
                     </span>
-                    <p className="font-urdu-text text-2xl text-ink">
-                      پاکستان ای ووٹنگ سسٹم — محفوظ، خفیہ اور آزادانہ ووٹ
+                    <p className="text-sm text-ink-secondary">
+                      Applied consistently to all buttons, inputs, selects, badges, tabs, alerts, and keycaps.
                     </p>
                   </div>
-                  <div className="space-y-1 border-b border-hairline pb-3">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted" dir="ltr">
-                      Gulzar Pakistani Nastaliq · Reading Copy
+                  <div className="space-y-1">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">
+                      Surfaces · 8px (--radius-card)
                     </span>
-                    <p className="font-urdu-text text-base text-ink-secondary">
-                      اپنا تیرہ ہندسوں کا شناختی کارڈ نمبر درج کریں اور لیپ ٹاپ کے فنگر پرنٹ سینسر سے تصدیق مکمل
-                      کریں۔ کسی بھی وقت رہنمائی سننے کے لیے R دبائیں۔
+                    <p className="text-sm text-ink-secondary">
+                      Applied consistently to all cards, tables, modals, popovers, and slide-over drawers.
                     </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="primary" size="md">
-                      <span className="font-urdu-text text-sm leading-normal">شناختی کارڈ کی تصدیق کریں</span>
-                    </Button>
-                    <Button variant="secondary" size="md">
-                      <span className="font-urdu-text text-sm leading-normal">دوبارہ سنیں</span>
-                    </Button>
                   </div>
                 </CardContent>
               </Card>
@@ -750,7 +610,6 @@ export function DesignSystemPreviewPage() {
                   size="sm"
                   onClick={() => {
                     setShakeKey((k) => k + 1);
-                    playEarcon("error");
                   }}
                 >
                   Trigger Invalid Shake
@@ -942,309 +801,6 @@ export function DesignSystemPreviewPage() {
                 />
               </div>
             </div>
-          </TabsContent>
-
-          {/* ================================================================
-              TAB 4: VOTER BOOTH & VOICE STUDIO
-              ================================================================ */}
-          <TabsContent value="booth" className="mt-6 space-y-5 focus:outline-none">
-            {/* Studio Quick Controls Bar */}
-            <Card>
-              <CardContent className="flex flex-wrap items-center justify-between gap-4 py-3.5">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
-                    <Sparkles className="size-4 text-brand" />
-                    Live Voter Booth Studio
-                  </span>
-                  <span className="text-xs text-ink-muted">
-                    Test High-Contrast (<Kbd>H</Kbd>), Scale, Urdu RTL/LTR, TTS speed, Earcons, Half-Duplex STT (<Kbd>M</Kbd>), and Voice Assistant (<Kbd>F1</Kbd>)
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4">
-                  <Switch
-                    id="studio-wake-word"
-                    checked={sttSnap.continuousWakeWord}
-                    onCheckedChange={(checked) => {
-                      booth.setWakeWordEnabled(checked);
-                      sttEngine.setContinuousWakeWord(checked);
-                    }}
-                    label='Wake-Word ("Hey" / "Madad")'
-                  />
-                  <Switch
-                    id="studio-reduced-motion"
-                    checked={booth.reducedMotion}
-                    onCheckedChange={booth.setReducedMotion}
-                    label="Reduce Motion"
-                  />
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Scoped Live Voter Booth Preview Container */}
-            <div
-              data-contrast={booth.highContrast ? "high" : undefined}
-              data-scale={String(booth.textScale)}
-              data-reduced-motion={booth.reducedMotion ? "true" : undefined}
-              dir={booth.dir}
-              className="ds-root ds-scaled overflow-hidden rounded-[var(--radius-modal)] border border-hairline bg-canvas text-ink shadow-[var(--shadow-card)]"
-            >
-              <BoothHeader
-                language={booth.language}
-                onLanguageChange={(lang) => {
-                  booth.setLanguage(lang);
-                  playEarcon("tick");
-                }}
-                highContrast={booth.highContrast}
-                onToggleHighContrast={() => {
-                  booth.toggleHighContrast();
-                  playEarcon("tick");
-                }}
-                textScale={booth.textScale}
-                onIncreaseTextScale={() => {
-                  booth.increaseTextScale();
-                  playEarcon("tick");
-                }}
-                onDecreaseTextScale={() => {
-                  booth.decreaseTextScale();
-                  playEarcon("tick");
-                }}
-                ttsSpeaking={ttsSnap.isSpeaking}
-                ttsRate={booth.ttsRate}
-                onCycleTtsRate={() => {
-                  booth.cycleTtsRate();
-                  playEarcon("tick");
-                }}
-                volume={booth.volume}
-                muted={booth.muted}
-                onToggleMute={() => {
-                  booth.toggleMuted();
-                  playEarcon("tick");
-                }}
-                onIncreaseVolume={() => {
-                  booth.increaseVolume();
-                  playEarcon("tick");
-                }}
-                onDecreaseVolume={() => {
-                  booth.decreaseVolume();
-                  playEarcon("tick");
-                }}
-                sttStatus={sttSnap.status}
-                onToggleMic={() => sttEngine.toggleListening()}
-              />
-
-              <div className="mx-auto max-w-4xl space-y-5 px-4 py-6 sm:px-6">
-                {/* Main Focal Booth Card */}
-                <Card accentTop className="overflow-hidden">
-                  <CardContent className="grid gap-6 p-6 md:grid-cols-5 md:items-center">
-                    <div className="space-y-4 md:col-span-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone="brand" dot>
-                          {booth.language === "ur" ? "مرحلہ 1 از 2 · شناخت" : "Step 1 of 2 · Identity"}
-                        </Badge>
-                        {sttSnap.status === "paused_for_tts" ? (
-                          <Badge tone="amber">
-                            {booth.language === "ur" ? "مائیک محفوظ (TTS جاری)" : "Mic Paused (Echo Guard)"}
-                          </Badge>
-                        ) : null}
-                      </div>
-
-                      <div>
-                        <h2
-                          className={cn(
-                            "text-lg font-semibold tracking-[-0.015em] text-ink sm:text-xl",
-                            booth.language === "ur" ? "font-urdu-text text-2xl" : "font-display",
-                          )}
-                        >
-                          {booth.language === "ur"
-                            ? "اپنا شناختی کارڈ نمبر درج کریں"
-                            : "Enter Your 13-Digit CNIC"}
-                        </h2>
-                        <p
-                          className={cn(
-                            "mt-1 text-xs text-ink-secondary sm:text-sm",
-                            booth.language === "ur" && "font-urdu-text text-sm",
-                          )}
-                        >
-                          {booth.language === "ur"
-                            ? "بغیر ڈیش کے تیرہ ہندسے ٹائپ کریں، پھر تصدیق کے لیے انٹر دبائیں۔"
-                            : "Type 13 digits without dashes, then press Enter to scan your fingerprint."}
-                        </p>
-                      </div>
-
-                      <SegmentedCodeInput
-                        preset="cnic"
-                        size="lg"
-                        isUrduLabel={booth.language === "ur"}
-                        label={booth.language === "ur" ? "قومی شناختی کارڈ نمبر" : "National Identity Number (CNIC)"}
-                        value={boothCnic}
-                        onChange={setBoothCnic}
-                        enableEarcons
-                      />
-
-                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                        <Button
-                          variant="civic-xl"
-                          size="lg"
-                          className="flex-1"
-                          leftIcon={<Fingerprint />}
-                          onClick={() => {
-                            playEarcon("confirm");
-                            setBiometricState("scanning");
-                            window.setTimeout(() => setBiometricState("verified"), 1600);
-                          }}
-                        >
-                          <span className={booth.language === "ur" ? "font-urdu-text text-sm leading-normal" : undefined}>
-                            {booth.language === "ur" ? "تصدیق کریں اور فنگر پرنٹ لگائیں" : "Verify & Scan Fingerprint"}
-                          </span>
-                        </Button>
-                      </div>
-                    </div>
-
-                    {/* Interactive Biometric Scan Ring Panel */}
-                    <div className="flex flex-col items-center justify-center gap-3.5 rounded-[var(--radius-card)] border border-hairline bg-subtle/40 p-4 md:col-span-2">
-                      <BiometricScanRing
-                        state={biometricState}
-                        size="lg"
-                        isUrdu={booth.language === "ur"}
-                        label={
-                          biometricState === "scanning"
-                            ? booth.language === "ur"
-                              ? "فنگر پرنٹ اسکین جاری..."
-                              : "Scanning Fingerprint..."
-                            : biometricState === "verified"
-                              ? booth.language === "ur"
-                                ? "تصدیق مکمل!"
-                                : "Identity Verified"
-                              : biometricState === "error"
-                                ? booth.language === "ur"
-                                  ? "تصدیق ناکام"
-                                  : "Scan Failed"
-                                : booth.language === "ur"
-                                  ? "فنگر پرنٹ سینسر تیار"
-                                  : "Sensor Ready"
-                        }
-                        sublabel={
-                          booth.language === "ur"
-                            ? "لیپ ٹاپ فنگر پرنٹ (Windows Hello)"
-                            : "Laptop Fingerprint (Windows Hello)"
-                        }
-                      />
-
-                      <div className="flex flex-wrap justify-center gap-1.5">
-                        {(["idle", "scanning", "verified", "error"] as const).map((st) => (
-                          <Button
-                            key={st}
-                            size="sm"
-                            variant={biometricState === st ? "primary" : "secondary"}
-                            onClick={() => {
-                              setBiometricState(st);
-                              if (st === "verified") playEarcon("confirm");
-                              if (st === "error") playEarcon("error");
-                            }}
-                          >
-                            {st}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* Live TTS Subtitle / Voice Transcript Strip */}
-                <TtsCaptionStrip
-                  text={ttsSnap.currentText}
-                  isSpeaking={ttsSnap.isSpeaking}
-                  priority={ttsSnap.currentPriority}
-                  language={booth.language}
-                  interimVoiceTranscript={sttSnap.interimTranscript}
-                />
-
-                {/* ADR-022 Reactive Tactile Keyboard Dock */}
-                <TactileKeybar
-                  dir={booth.dir}
-                  actions={[
-                    {
-                      keyCode: "Escape",
-                      keyLabel: "Esc",
-                      label: booth.language === "ur" ? "صاف کریں / واپس" : "Clear / Back",
-                      icon: <X />,
-                      onTrigger: () => {
-                        setBoothCnic("");
-                        playEarcon("tick");
-                      },
-                    },
-                    {
-                      keyCode: "Enter",
-                      keyLabel: "Enter",
-                      label: booth.language === "ur" ? "آگے بڑھیں" : "Confirm",
-                      icon: <CornerDownLeft />,
-                      emphasis: "primary",
-                      onTrigger: () => {
-                        playEarcon("confirm");
-                        setBiometricState("scanning");
-                      },
-                    },
-                    {
-                      keyCode: "r",
-                      keyLabel: "R",
-                      label: booth.language === "ur" ? "دوبارہ سنیں" : "Repeat Audio",
-                      icon: <Volume2 />,
-                      onTrigger: speakSampleBoothGuide,
-                    },
-                    {
-                      keyCode: "m",
-                      keyLabel: "M",
-                      label: booth.language === "ur" ? "آواز سے کنٹرول" : "Voice Mic",
-                      icon: <Mic />,
-                      onTrigger: () => sttEngine.toggleListening(),
-                    },
-                    {
-                      keyCode: "f1",
-                      keyLabel: "F1",
-                      label: booth.language === "ur" ? "مددگار اسسٹنٹ" : "Voice Help",
-                      icon: <HelpCircle />,
-                      onTrigger: () => setAssistantOpen(true),
-                    },
-                  ]}
-                />
-
-                {/* Audio, TTS & Earcons Live Test Controls */}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-hairline bg-card px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button size="sm" variant="primary" leftIcon={<Volume2 />} onClick={speakSampleBoothGuide}>
-                      Test Neural TTS ({booth.language.toUpperCase()} @ {booth.ttsRate}x)
-                    </Button>
-                    <Button size="sm" variant="danger-outline" onClick={speakSampleCriticalError}>
-                      Test CRITICAL Preempt
-                    </Button>
-                    <Button size="sm" variant="outline" leftIcon={<Bot />} onClick={() => setAssistantOpen(true)}>
-                      Open AI Voice Assistant (F1)
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-ink-muted">Earcons:</span>
-                    {(["mic-open", "mic-close", "confirm", "error", "tick"] as EarconKind[]).map((kind) => (
-                      <Button key={kind} size="sm" variant="ghost" onClick={() => playEarcon(kind)}>
-                        {kind}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <VoiceAssistantSheet
-              open={assistantOpen}
-              onOpenChange={setAssistantOpen}
-              language={booth.language}
-              sttStatus={sttSnap.status}
-              onToggleMic={() => sttEngine.toggleListening()}
-              onSpeakReply={(reply, lang) => {
-                ttsEngine.enqueue(reply, lang, { priority: "ACTION", interrupt: true });
-              }}
-            />
           </TabsContent>
         </SegmentedTabs>
       </main>

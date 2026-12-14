@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 
 export const buttonVariants = cva(
   [
-    "ds-focus relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium tracking-[-0.01em]",
+    "ds-focus relative inline-flex max-w-full items-center justify-center gap-1.5 whitespace-nowrap font-medium tracking-[-0.01em]",
     "rounded-[var(--radius-control)] border select-none cursor-pointer",
     "transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out",
     "active:scale-[0.985] disabled:pointer-events-none disabled:opacity-50",
