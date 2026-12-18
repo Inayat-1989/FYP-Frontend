@@ -62,9 +62,13 @@ export interface PoliticalPartyRecord {
   name: string;
   name_ur: string;
   short_name: string;
+  flag_image_url: string | null;
   is_independent_group: boolean;
   is_active: boolean;
   created_at: string;
+  updated_at?: string;
+  created_by?: string | null;
+  updated_by?: string | null;
 }
 
 export interface ElectoralSymbolRecord {
@@ -75,11 +79,16 @@ export interface ElectoralSymbolRecord {
   party: string | null;
   party_code: string | null;
   image_path: string;
+  symbol_image_url: string | null;
   tts_label: string;
   tts_label_ur: string;
   accessible_description: string;
   accessible_description_ur: string;
   is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+  created_by?: string | null;
+  updated_by?: string | null;
 }
 
 export interface CandidateRecord {
@@ -92,6 +101,9 @@ export interface CandidateRecord {
   biography: string;
   is_active: boolean;
   created_at: string;
+  updated_at?: string;
+  created_by?: string | null;
+  updated_by?: string | null;
 }
 
 export interface ElectionCandidateRecord {
@@ -107,13 +119,23 @@ export interface ElectionCandidateRecord {
   party: string | null;
   party_code: string | null;
   party_name: string | null;
+  party_flag_url?: string | null;
   symbol: string;
   symbol_code: string;
   symbol_name: string;
+  symbol_image_url?: string | null;
   ballot_position: number;
   is_approved: boolean;
   tts_label: string;
   tts_label_ur: string;
+  accessible_description?: string;
+  accessible_description_ur?: string;
+  confirmation_prompt?: string;
+  confirmation_prompt_ur?: string;
+  created_at?: string;
+  updated_at?: string;
+  created_by?: string | null;
+  updated_by?: string | null;
 }
 
 export interface PollingStationRecord {
@@ -250,8 +272,44 @@ export function createPoliticalParty(payload: {
   name_ur?: string;
   short_name?: string;
   is_independent_group?: boolean;
+  flag_image?: File | null;
 }): Promise<PoliticalPartyRecord> {
-  return apiRequest("/candidates/parties/", { method: "POST", body: JSON.stringify(payload) });
+  if (payload.flag_image) {
+    const form = new FormData();
+    form.append("code", payload.code);
+    form.append("name", payload.name);
+    if (payload.name_ur) form.append("name_ur", payload.name_ur);
+    if (payload.short_name) form.append("short_name", payload.short_name);
+    if (payload.is_independent_group !== undefined) {
+      form.append("is_independent_group", String(payload.is_independent_group));
+    }
+    form.append("flag_image", payload.flag_image);
+    return apiRequest("/candidates/parties/", { method: "POST", body: form });
+  }
+  const { flag_image: _ignored, ...jsonPayload } = payload;
+  return apiRequest("/candidates/parties/", { method: "POST", body: JSON.stringify(jsonPayload) });
+}
+
+export function updatePoliticalParty(
+  id: string,
+  payload: {
+    name?: string;
+    name_ur?: string;
+    short_name?: string;
+    is_active?: boolean;
+    flag_image?: File | null;
+  },
+): Promise<PoliticalPartyRecord> {
+  if (payload.flag_image instanceof File) {
+    const form = new FormData();
+    if (payload.name !== undefined) form.append("name", payload.name);
+    if (payload.name_ur !== undefined) form.append("name_ur", payload.name_ur);
+    if (payload.short_name !== undefined) form.append("short_name", payload.short_name);
+    if (payload.is_active !== undefined) form.append("is_active", String(payload.is_active));
+    form.append("flag_image", payload.flag_image);
+    return apiRequest(`/candidates/parties/${id}/`, { method: "PATCH", body: form });
+  }
+  return apiRequest(`/candidates/parties/${id}/`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
 export function fetchElectoralSymbols(params?: ListParams): Promise<PaginatedResponse<ElectoralSymbolRecord>> {
@@ -267,8 +325,53 @@ export function createElectoralSymbol(payload: {
   tts_label_ur?: string;
   accessible_description: string;
   accessible_description_ur?: string;
+  symbol_image?: File | null;
 }): Promise<ElectoralSymbolRecord> {
-  return apiRequest("/candidates/symbols/", { method: "POST", body: JSON.stringify(payload) });
+  if (payload.symbol_image) {
+    const form = new FormData();
+    form.append("code", payload.code);
+    form.append("name", payload.name);
+    if (payload.name_ur) form.append("name_ur", payload.name_ur);
+    if (payload.party) form.append("party", payload.party);
+    form.append("tts_label", payload.tts_label);
+    if (payload.tts_label_ur) form.append("tts_label_ur", payload.tts_label_ur);
+    form.append("accessible_description", payload.accessible_description);
+    if (payload.accessible_description_ur) {
+      form.append("accessible_description_ur", payload.accessible_description_ur);
+    }
+    form.append("symbol_image", payload.symbol_image);
+    return apiRequest("/candidates/symbols/", { method: "POST", body: form });
+  }
+  const { symbol_image: _ignored, ...jsonPayload } = payload;
+  return apiRequest("/candidates/symbols/", { method: "POST", body: JSON.stringify(jsonPayload) });
+}
+
+export function updateElectoralSymbol(
+  id: string,
+  payload: {
+    name?: string;
+    name_ur?: string;
+    party?: string | null;
+    tts_label?: string;
+    accessible_description?: string;
+    is_active?: boolean;
+    symbol_image?: File | null;
+  },
+): Promise<ElectoralSymbolRecord> {
+  if (payload.symbol_image instanceof File) {
+    const form = new FormData();
+    if (payload.name !== undefined) form.append("name", payload.name);
+    if (payload.name_ur !== undefined) form.append("name_ur", payload.name_ur);
+    if (payload.party) form.append("party", payload.party);
+    if (payload.tts_label !== undefined) form.append("tts_label", payload.tts_label);
+    if (payload.accessible_description !== undefined) {
+      form.append("accessible_description", payload.accessible_description);
+    }
+    if (payload.is_active !== undefined) form.append("is_active", String(payload.is_active));
+    form.append("symbol_image", payload.symbol_image);
+    return apiRequest(`/candidates/symbols/${id}/`, { method: "PATCH", body: form });
+  }
+  return apiRequest(`/candidates/symbols/${id}/`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
 export function fetchCandidates(params?: ListParams): Promise<PaginatedResponse<CandidateRecord>> {

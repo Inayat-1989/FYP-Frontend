@@ -2,7 +2,9 @@ import { ChevronLeft, ChevronRight, RefreshCw, ScrollText, Search } from "lucide
 import { useCallback, useEffect, useState } from "react";
 import { fetchAuditEvents, type AuditEventRecord } from "@/api/accounts";
 import type { PaginatedResponse } from "@/api/client";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
 import { ErrorBanner, RoleBadge } from "@/components/StatusBadge";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -14,6 +16,7 @@ export function AdminAuditPage() {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  const [inspectEvent, setInspectEvent] = useState<AuditEventRecord | null>(null);
 
   const loadAudit = useCallback(async () => {
     setLoading(true);
@@ -116,7 +119,11 @@ export function AdminAuditPage() {
                 </thead>
                 <tbody className="divide-y divide-hairline">
                   {data.results.map((ev) => (
-                    <tr key={ev.id} className="hover:bg-subtle/40">
+                    <tr
+                      key={ev.id}
+                      onClick={() => setInspectEvent(ev)}
+                      className="cursor-pointer transition-colors hover:bg-subtle/60"
+                    >
                       <td className="px-4 py-3 whitespace-nowrap text-ink-secondary tabular-nums">
                         {new Date(ev.occurred_at).toLocaleString()}
                       </td>
@@ -178,6 +185,59 @@ export function AdminAuditPage() {
           ) : null}
         </CardContent>
       </Card>
+
+      {/* Row-Click Audit Event Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectEvent)}
+        onOpenChange={(open) => !open && setInspectEvent(null)}
+        title={inspectEvent ? inspectEvent.action : "Audit Event"}
+        description="Immutable append-only security and governance audit record."
+        badges={
+          inspectEvent ? (
+            <>
+              <Badge tone="brand">{inspectEvent.resource_type}</Badge>
+              {inspectEvent.actor_role ? <RoleBadge role={inspectEvent.actor_role} /> : <Badge tone="neutral">System</Badge>}
+            </>
+          ) : null
+        }
+        sections={
+          inspectEvent
+            ? [
+                {
+                  title: "Event Summary",
+                  fields: [
+                    { label: "Action", value: inspectEvent.action, copyValue: inspectEvent.action },
+                    { label: "Occurred At", value: formatInspectorDate(inspectEvent.occurred_at), tabular: true },
+                    { label: "Resource Type", value: inspectEvent.resource_type },
+                    { label: "Resource ID", value: inspectEvent.resource_id || "—", copyValue: inspectEvent.resource_id || undefined, tabular: true },
+                    { label: "Reason", value: inspectEvent.reason || "—", fullWidth: true },
+                  ],
+                },
+                {
+                  title: "Actor & Request Origin",
+                  fields: [
+                    { label: "Actor Username", value: inspectEvent.actor_username || "System" },
+                    { label: "Actor Role", value: inspectEvent.actor_role || "System" },
+                    { label: "IP Address", value: inspectEvent.ip_address || "—", tabular: true },
+                    { label: "Event ID", value: inspectEvent.id, copyValue: inspectEvent.id, tabular: true },
+                  ],
+                },
+              ]
+            : []
+        }
+        extraContent={
+          inspectEvent && inspectEvent.metadata && Object.keys(inspectEvent.metadata).length > 0 ? (
+            <div className="space-y-2">
+              <h3 className="border-b border-hairline pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+                Structured Metadata
+              </h3>
+              <pre className="overflow-x-auto rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3 text-[11px] text-ink-secondary">
+                {JSON.stringify(inspectEvent.metadata, null, 2)}
+              </pre>
+            </div>
+          ) : null
+        }
+      />
     </div>
   );
 }

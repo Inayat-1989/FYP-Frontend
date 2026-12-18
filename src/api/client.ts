@@ -3,6 +3,8 @@ export interface ApiErrorEnvelope {
     code: string;
     message: string;
     accessible_message: string;
+    accessible_message_en?: string;
+    accessible_message_ur?: string;
     details: unknown;
     request_id?: string | null;
   };
@@ -28,6 +30,8 @@ export class ApiError extends Error {
   status: number;
   code: string;
   accessibleMessage: string;
+  accessibleMessageEn?: string;
+  accessibleMessageUr?: string;
   details: unknown;
   requestId: string | null;
 
@@ -36,6 +40,8 @@ export class ApiError extends Error {
     code: string;
     message: string;
     accessibleMessage?: string;
+    accessibleMessageEn?: string;
+    accessibleMessageUr?: string;
     details?: unknown;
     requestId?: string | null;
   }) {
@@ -44,6 +50,8 @@ export class ApiError extends Error {
     this.status = params.status;
     this.code = params.code;
     this.accessibleMessage = params.accessibleMessage || params.message;
+    this.accessibleMessageEn = params.accessibleMessageEn;
+    this.accessibleMessageUr = params.accessibleMessageUr;
     this.details = params.details ?? null;
     this.requestId = params.requestId ?? null;
   }
@@ -169,7 +177,9 @@ export async function apiRequest<T>(path: string, init?: RequestInit, allowRefre
       status: 0,
       code: "NETWORK_ERROR",
       message: "Unable to reach the E-Voting backend server.",
-      accessibleMessage: "Cannot connect to the server right now. Check that Docker backend is running.",
+      accessibleMessage: "Cannot connect to the server right now. Please try again in a moment.",
+      accessibleMessageEn: "Cannot connect to the server right now. Please try again in a moment.",
+      accessibleMessageUr: "اس وقت سرور سے رابطہ نہیں ہو سکا۔ براہ کرم لمحے بعد دوبارہ کوشش کریں۔",
     });
   }
 
@@ -203,6 +213,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit, allowRefre
       message: envelope?.message ?? `Request failed with status ${response.status}.`,
       accessibleMessage:
         envelope?.accessible_message ?? envelope?.message ?? `Request failed with status ${response.status}.`,
+      accessibleMessageEn: envelope?.accessible_message_en,
+      accessibleMessageUr: envelope?.accessible_message_ur,
       details: envelope?.details ?? null,
       requestId: envelope?.request_id ?? response.headers.get("X-Request-ID"),
     });

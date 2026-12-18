@@ -90,3 +90,21 @@ export function validateCsvFile(file: File | null): string | null {
   }
   return null;
 }
+
+export const MAX_MEDIA_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+const ALLOWED_MEDIA_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
+
+export function validateElectoralMediaFile(file: File | null): string | null {
+  if (!file) return null;
+  const lower = file.name.toLowerCase();
+  if (!ALLOWED_MEDIA_EXTS.some((ext) => lower.endsWith(ext))) {
+    return "Only PNG, JPEG, WEBP, or SVG image files are accepted.";
+  }
+  if (file.size === 0) {
+    return "The selected image file is empty.";
+  }
+  if (file.size > MAX_MEDIA_FILE_BYTES) {
+    return "Image file exceeds the 2 MB maximum size limit.";
+  }
+  return null;
+}

@@ -287,7 +287,17 @@ export function VoterDashboardView({
             rightIcon={<Kbd>Enter</Kbd>}
             className={cn("max-w-full sm:min-w-[180px]", isUrdu && "font-urdu-text text-lg")}
           >
-            {isUrdu ? "ووٹ دیں" : "Vote Now"}
+            {naStatus === "CAST"
+              ? isUrdu
+                ? "صوبائی اسمبلی ووٹ جاری رکھیں"
+                : "Continue to PA Ballot"
+              : paStatus === "CAST"
+                ? isUrdu
+                  ? "قومی اسمبلی ووٹ جاری رکھیں"
+                  : "Continue to NA Ballot"
+                : isUrdu
+                  ? "ووٹ دیں"
+                  : "Vote Now"}
           </Button>
         ) : null}
       </div>

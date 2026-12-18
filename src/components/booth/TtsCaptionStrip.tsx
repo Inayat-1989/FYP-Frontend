@@ -6,6 +6,8 @@ import { AudioEqualizer } from "@/components/booth/AudioEqualizer";
 import { cn } from "@/lib/cn";
 import { TRANSITION_FAST } from "@/styles/motion";
 
+const URDU_SCRIPT_RE = /[\u0600-\u06FF]/;
+
 export interface TtsCaptionStripProps {
   text: string;
   isSpeaking: boolean;
@@ -24,18 +26,24 @@ export function TtsCaptionStrip({
   className,
 }: TtsCaptionStripProps) {
   const isUrdu = language === "ur";
-  const displayText =
-    interimVoiceTranscript?.trim() ||
-    text.trim() ||
-    (isUrdu
-      ? "آواز کی رہنمائی تیار ہے۔ دہرانے کے لیے R دبائیں۔"
-      : "Audio guidance ready. Press R anytime to repeat the current instruction.");
+  const cleanedInterim = interimVoiceTranscript?.trim() ?? "";
+  const cleanedTts = text.trim();
 
-  const isMicTranscript = Boolean(interimVoiceTranscript?.trim());
+  // Never show stale Urdu TTS text when switched to English (or stale English TTS in Urdu mode).
+  const ttsMatchesLanguage =
+    cleanedTts.length > 0 && (isUrdu ? URDU_SCRIPT_RE.test(cleanedTts) : !URDU_SCRIPT_RE.test(cleanedTts));
+
+  const fallbackIdle = isUrdu
+    ? "آواز کی رہنمائی تیار ہے۔ دہرانے کے لیے R دبائیں۔"
+    : "Audio guidance ready. Press R anytime to repeat the current instruction.";
+
+  const isMicTranscript = Boolean(cleanedInterim);
+  const displayText = cleanedInterim || (ttsMatchesLanguage ? cleanedTts : fallbackIdle);
+  const textIsUrdu = URDU_SCRIPT_RE.test(displayText);
 
   const dotColor = isMicTranscript
     ? "bg-info"
-    : priority === "CRITICAL"
+    : priority === "CRITICAL" || priority === "P0_CRITICAL"
       ? "bg-danger"
       : isSpeaking
         ? "bg-brand"
@@ -64,7 +72,8 @@ export function TtsCaptionStrip({
       <div className="min-w-0 flex-1 overflow-hidden">
         <AnimatePresence mode="wait">
           <motion.p
-            key={displayText}
+            key={`${language}:${displayText}`}
+            dir={textIsUrdu ? "rtl" : "ltr"}
             initial={{ opacity: 0, y: 3 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -3 }}
@@ -72,7 +81,7 @@ export function TtsCaptionStrip({
             className={cn(
               "line-clamp-2 text-xs text-ink-secondary",
               isSpeaking && "text-ink",
-              isUrdu && "font-urdu-text text-sm leading-relaxed",
+              textIsUrdu && "font-urdu-text text-sm leading-relaxed",
             )}
           >
             {displayText}

@@ -19,8 +19,10 @@ export interface BallotCandidate {
   full_name_ur: string;
   party_name: string;
   party_name_ur: string;
+  party_flag_url?: string | null;
   symbol_name: string;
   symbol_name_ur: string;
+  symbol_image_url?: string | null;
   tts_label: string;
   tts_label_ur: string;
   confirmation_prompt: string;

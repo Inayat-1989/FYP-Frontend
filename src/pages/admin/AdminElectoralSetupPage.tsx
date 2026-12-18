@@ -26,6 +26,7 @@ import {
   type ElectionConstituencyRecord,
 } from "@/api/electoral";
 import type { AssemblyType } from "@/api/voting";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
 import { KpiStatCard } from "@/components/admin/KpiStatCard";
 import { ErrorBanner } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -42,6 +43,12 @@ import {
 } from "@/lib/validators";
 
 type SetupTab = "constituencies" | "blocks" | "election_constituencies" | "mappings";
+
+type InspectSetupEntity =
+  | { kind: "constituency"; record: ConstituencyRecord }
+  | { kind: "block"; record: BlockCodeRecord }
+  | { kind: "election_constituency"; record: ElectionConstituencyRecord }
+  | { kind: "mapping"; record: ElectionBlockMappingRecord };
 
 export function AdminElectoralSetupPage() {
   const { isElectionManagerOrAbove } = useAdminAuth();
@@ -71,6 +78,7 @@ export function AdminElectoralSetupPage() {
   const [parentNaId, setParentNaId] = useState("");
   const [constProvince, setConstProvince] = useState("Punjab");
   const [constDistrict, setConstDistrict] = useState("Lahore");
+  const [constDrawerError, setConstDrawerError] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Create Block Code drawer
@@ -80,6 +88,10 @@ export function AdminElectoralSetupPage() {
   const [blkCity, setBlkCity] = useState("Lahore");
   const [blkDistrict, setBlkDistrict] = useState("Lahore");
   const [blkArea, setBlkArea] = useState("");
+  const [blockDrawerError, setBlockDrawerError] = useState<unknown>(null);
+
+  // Row-click Detail Inspector (F2-88)
+  const [inspectItem, setInspectItem] = useState<InspectSetupEntity | null>(null);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -130,12 +142,12 @@ export function AdminElectoralSetupPage() {
 
   async function handleCreateConstituency(event: FormEvent) {
     event.preventDefault();
+    setConstDrawerError(null);
     if (constCode.length < 3 || constName.trim().length < 2) {
-      toast.error("Provide a valid constituency code and name.");
+      setConstDrawerError(new Error("Provide a valid constituency code (3+ chars) and name."));
       return;
     }
     setSubmitting(true);
-    setError(null);
     try {
       const created = await createConstituency({
         code: constCode,
@@ -151,9 +163,10 @@ export function AdminElectoralSetupPage() {
       setConstCode("");
       setConstName("");
       setConstNameUr("");
+      setConstDrawerError(null);
       await Promise.all([loadMeta(), loadActiveTab()]);
     } catch (err) {
-      setError(err);
+      setConstDrawerError(err);
     } finally {
       setSubmitting(false);
     }
@@ -161,12 +174,12 @@ export function AdminElectoralSetupPage() {
 
   async function handleCreateBlock(event: FormEvent) {
     event.preventDefault();
+    setBlockDrawerError(null);
     if (blkCode.length < 3 || blkCity.trim().length < 2) {
-      toast.error("Provide a valid block code and city.");
+      setBlockDrawerError(new Error("Provide a valid block code (3+ chars) and city."));
       return;
     }
     setSubmitting(true);
-    setError(null);
     try {
       const created = await createBlockCode({
         code: blkCode,
@@ -179,9 +192,10 @@ export function AdminElectoralSetupPage() {
       setShowCreateBlock(false);
       setBlkCode("");
       setBlkArea("");
+      setBlockDrawerError(null);
       await loadActiveTab();
     } catch (err) {
-      setError(err);
+      setBlockDrawerError(err);
     } finally {
       setSubmitting(false);
     }
@@ -359,7 +373,11 @@ export function AdminElectoralSetupPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {constituencies.results.map((c) => (
-                      <tr key={c.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={c.id}
+                        onClick={() => setInspectItem({ kind: "constituency", record: c })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">{c.code}</td>
                         <td className="px-4 py-3 text-ink">{c.name}</td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -396,7 +414,11 @@ export function AdminElectoralSetupPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {blocks.results.map((b) => (
-                      <tr key={b.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={b.id}
+                        onClick={() => setInspectItem({ kind: "block", record: b })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">{b.code}</td>
                         <td className="px-4 py-3 text-ink">
                           {b.city}
@@ -426,7 +448,11 @@ export function AdminElectoralSetupPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {electionConstituencies.results.map((ec) => (
-                      <tr key={ec.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={ec.id}
+                        onClick={() => setInspectItem({ kind: "election_constituency", record: ec })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">
                           {ec.election_code}
                         </td>
@@ -464,7 +490,11 @@ export function AdminElectoralSetupPage() {
                     {mappings.results.map((m) => {
                       const matched = m.na_voter_count === m.pa_voter_count;
                       return (
-                        <tr key={m.id} className="hover:bg-subtle/40">
+                        <tr
+                          key={m.id}
+                          onClick={() => setInspectItem({ kind: "mapping", record: m })}
+                          className="cursor-pointer transition-colors hover:bg-subtle/60"
+                        >
                           <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">
                             {m.election_code}
                           </td>
@@ -524,11 +554,15 @@ export function AdminElectoralSetupPage() {
       {/* New Constituency Drawer */}
       <Drawer
         open={showCreateConst}
-        onOpenChange={setShowCreateConst}
+        onOpenChange={(open) => {
+          setShowCreateConst(open);
+          if (!open) setConstDrawerError(null);
+        }}
         title="Register Constituency"
         description="Add a National Assembly (NA) or Provincial Assembly (PA) constituency."
       >
-        <form onSubmit={(e) => void handleCreateConstituency(e)} className="space-y-4">
+        <form onSubmit={(e) => void handleCreateConstituency(e)} className="space-y-4" noValidate>
+          <ErrorBanner error={constDrawerError} />
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-1.5">
               <label htmlFor="const-code" className="block text-xs font-medium text-ink-secondary">
@@ -662,11 +696,15 @@ export function AdminElectoralSetupPage() {
       {/* New Block Code Drawer */}
       <Drawer
         open={showCreateBlock}
-        onOpenChange={setShowCreateBlock}
+        onOpenChange={(open) => {
+          setShowCreateBlock(open);
+          if (!open) setBlockDrawerError(null);
+        }}
         title="Register Census Block Code"
         description="Block codes map citizens to NA/PA constituencies and polling stations."
       >
-        <form onSubmit={(e) => void handleCreateBlock(e)} className="space-y-4">
+        <form onSubmit={(e) => void handleCreateBlock(e)} className="space-y-4" noValidate>
+          <ErrorBanner error={blockDrawerError} />
           <div className="space-y-1.5">
             <label htmlFor="blk-code" className="block text-xs font-medium text-ink-secondary">
               Block Code *
@@ -757,6 +795,143 @@ export function AdminElectoralSetupPage() {
           </div>
         </form>
       </Drawer>
+
+      {/* Row-Click Side Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectItem)}
+        onOpenChange={(open) => !open && setInspectItem(null)}
+        title={
+          inspectItem?.kind === "constituency"
+            ? `${inspectItem.record.code} — ${inspectItem.record.name}`
+            : inspectItem?.kind === "block"
+              ? `Block ${inspectItem.record.code}`
+              : inspectItem?.kind === "election_constituency"
+                ? `${inspectItem.record.election_code} · ${inspectItem.record.constituency_code}`
+                : inspectItem?.kind === "mapping"
+                  ? `${inspectItem.record.election_code} · ${inspectItem.record.block_code_value}`
+                  : "Details"
+        }
+        description={
+          inspectItem?.kind === "constituency"
+            ? "Master constituency metadata and hierarchy."
+            : inspectItem?.kind === "block"
+              ? "Census block code geography and status."
+              : inspectItem?.kind === "election_constituency"
+                ? "Election-scoped constituency voter expectation."
+                : "Strict NA-to-PA block reconciliation mapping."
+        }
+        badges={
+          inspectItem?.kind === "constituency" ? (
+            <>
+              <Badge tone={inspectItem.record.assembly_type === "NATIONAL" ? "brand" : "teal"}>
+                {inspectItem.record.assembly_type}
+              </Badge>
+              <Badge tone={inspectItem.record.is_active ? "emerald" : "neutral"}>
+                {inspectItem.record.is_active ? "Active" : "Inactive"}
+              </Badge>
+            </>
+          ) : inspectItem?.kind === "block" ? (
+            <Badge tone={inspectItem.record.is_active ? "emerald" : "neutral"}>
+              {inspectItem.record.is_active ? "Active" : "Inactive"}
+            </Badge>
+          ) : inspectItem?.kind === "election_constituency" ? (
+            <Badge tone={inspectItem.record.assembly_type === "NATIONAL" ? "brand" : "teal"}>
+              {inspectItem.record.assembly_type}
+            </Badge>
+          ) : inspectItem?.kind === "mapping" ? (
+            <Badge tone={inspectItem.record.na_voter_count === inspectItem.record.pa_voter_count ? "emerald" : "crimson"}>
+              {inspectItem.record.na_voter_count === inspectItem.record.pa_voter_count ? "Reconciled" : "Mismatch"}
+            </Badge>
+          ) : null
+        }
+        sections={
+          inspectItem?.kind === "constituency"
+            ? [
+                {
+                  title: "Constituency Identity",
+                  fields: [
+                    { label: "Code", value: inspectItem.record.code, copyValue: inspectItem.record.code, tabular: true },
+                    { label: "Assembly Type", value: inspectItem.record.assembly_type },
+                    { label: "Name (English)", value: inspectItem.record.name },
+                    { label: "Name (Urdu)", value: inspectItem.record.name_ur || "—", rtl: true },
+                    { label: "Parent NA Seat", value: inspectItem.record.parent_na_code ?? "None (Top-Level NA)", tabular: true },
+                    { label: "Province", value: inspectItem.record.province },
+                    { label: "District", value: inspectItem.record.district || "—" },
+                    { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true },
+                  ],
+                },
+                {
+                  title: "Audit Attribution",
+                  fields: [
+                    { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                    { label: "Updated At", value: formatInspectorDate(inspectItem.record.updated_at), tabular: true },
+                  ],
+                },
+              ]
+            : inspectItem?.kind === "block"
+              ? [
+                  {
+                    title: "Census Block Details",
+                    fields: [
+                      { label: "Block Code", value: inspectItem.record.code, copyValue: inspectItem.record.code, tabular: true },
+                      { label: "Province", value: inspectItem.record.province },
+                      { label: "City", value: inspectItem.record.city },
+                      { label: "District", value: inspectItem.record.district || "—" },
+                      { label: "Area Name", value: inspectItem.record.area_name || "—", fullWidth: true },
+                      { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true, fullWidth: true },
+                    ],
+                  },
+                  {
+                    title: "Audit Attribution",
+                    fields: [
+                      { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                    ],
+                  },
+                ]
+              : inspectItem?.kind === "election_constituency"
+                ? [
+                    {
+                      title: "Election Constituency Assignment",
+                      fields: [
+                        { label: "Election", value: inspectItem.record.election_code, tabular: true },
+                        { label: "Constituency Code", value: inspectItem.record.constituency_code, tabular: true },
+                        { label: "Constituency Name", value: inspectItem.record.constituency_name },
+                        { label: "Parent NA Code", value: inspectItem.record.parent_na_code ?? "—", tabular: true },
+                        { label: "Expected Eligible Voters", value: inspectItem.record.expected_eligible_voters.toLocaleString(), tabular: true },
+                        { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true },
+                      ],
+                    },
+                    {
+                      title: "Audit Attribution",
+                      fields: [
+                        { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                      ],
+                    },
+                  ]
+                : inspectItem?.kind === "mapping"
+                  ? [
+                      {
+                        title: "Block-to-Assembly Mapping",
+                        fields: [
+                          { label: "Election", value: inspectItem.record.election_code, tabular: true },
+                          { label: "Block Code", value: inspectItem.record.block_code_value, tabular: true },
+                          { label: "National Assembly (NA)", value: inspectItem.record.na_constituency_code, tabular: true },
+                          { label: "Provincial Assembly (PA)", value: inspectItem.record.pa_constituency_code, tabular: true },
+                          { label: "NA Voter Count", value: inspectItem.record.na_voter_count.toLocaleString(), tabular: true },
+                          { label: "PA Voter Count", value: inspectItem.record.pa_voter_count.toLocaleString(), tabular: true },
+                          { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true, fullWidth: true },
+                        ],
+                      },
+                      {
+                        title: "Audit Attribution",
+                        fields: [
+                          { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                        ],
+                      },
+                    ]
+                  : []
+        }
+      />
     </div>
   );
 }

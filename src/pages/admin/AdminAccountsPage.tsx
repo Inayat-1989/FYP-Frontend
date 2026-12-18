@@ -22,10 +22,12 @@ import {
   type AdminUser,
 } from "@/api/accounts";
 import type { PaginatedResponse } from "@/api/client";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
 import { ErrorBanner, RoleBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Drawer } from "@/components/ui/Drawer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAdminAuth } from "@/context/AdminAuthContext";
@@ -52,12 +54,25 @@ export function AdminAccountsPage() {
   const [role, setRole] = useState<AdminRole>("ELECTION_MANAGER");
   const [password, setPassword] = useState("");
   const [pin, setPin] = useState("");
-  const [createValidationError, setCreateValidationError] = useState<string | null>(null);
+  const [createDrawerError, setCreateDrawerError] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
 
   const [pinTarget, setPinTarget] = useState<AdminUser | null>(null);
   const [resetPinValue, setResetPinValue] = useState("");
-  const [resetPinError, setResetPinError] = useState<string | null>(null);
+  const [resetPinError, setResetPinError] = useState<unknown>(null);
+  const [resettingPin, setResettingPin] = useState(false);
+
+  // Themed Confirm Dialogs (F2-85)
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: "revoke_sessions"; target: AdminUser }
+    | { kind: "toggle_active"; target: AdminUser }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<unknown>(null);
+
+  // Row-click Side Detail Inspector (F2-88)
+  const [inspectAdmin, setInspectAdmin] = useState<AdminUser | null>(null);
 
   const loadAdmins = useCallback(async () => {
     setLoading(true);
@@ -92,31 +107,30 @@ export function AdminAccountsPage() {
 
   async function handleCreateSubmit(event: FormEvent) {
     event.preventDefault();
-    setCreateValidationError(null);
+    setCreateDrawerError(null);
     const cleanUser = sanitizeUsername(username);
     if (cleanUser.length < 3) {
-      setCreateValidationError("Username must be 3–40 characters (letters, numbers, ., _, -).");
+      setCreateDrawerError(new Error("Username must be 3–40 characters (letters, numbers, ., _, -)."));
       return;
     }
     if (!isValidEmail(email)) {
-      setCreateValidationError("Please enter a valid primary email address.");
+      setCreateDrawerError(new Error("Please enter a valid primary email address."));
       return;
     }
     if (otpEmail.trim() && !isValidEmail(otpEmail)) {
-      setCreateValidationError("Please enter a valid OTP email address or leave it blank.");
+      setCreateDrawerError(new Error("Please enter a valid OTP email address or leave it blank."));
       return;
     }
     if (password.length < 10) {
-      setCreateValidationError("Initial password must be at least 10 characters.");
+      setCreateDrawerError(new Error("Initial password must be at least 10 characters."));
       return;
     }
     if (pin.length < 4 || pin.length > 8) {
-      setCreateValidationError("Initial PIN must be 4 to 8 digits.");
+      setCreateDrawerError(new Error("Initial PIN must be 4 to 8 digits."));
       return;
     }
 
     setCreating(true);
-    setError(null);
     try {
       const created = await createAdminAccount({
         username: cleanUser,
@@ -132,24 +146,38 @@ export function AdminAccountsPage() {
       setOtpEmail("");
       setPassword("");
       setPin("");
-      setCreateValidationError(null);
+      setCreateDrawerError(null);
       toast.success(`Created ${created.role} account '${created.username}'.`);
       await loadAdmins();
     } catch (err) {
-      setError(err);
+      setCreateDrawerError(err);
     } finally {
       setCreating(false);
     }
   }
 
-  async function handleToggleActive(target: AdminUser) {
-    setError(null);
+  async function executeConfirmedAction() {
+    if (!confirmAction) return;
+    setConfirmBusy(true);
+    setConfirmError(null);
     try {
-      const updated = await updateAdminAccount(target.id, { is_active: !target.is_active });
-      toast.success(`Account '${updated.username}' is now ${updated.is_active ? "active" : "inactive"}.`);
-      await loadAdmins();
+      if (confirmAction.kind === "toggle_active") {
+        const updated = await updateAdminAccount(confirmAction.target.id, {
+          is_active: !confirmAction.target.is_active,
+        });
+        toast.success(`Account '${updated.username}' is now ${updated.is_active ? "active" : "inactive"}.`);
+        if (inspectAdmin?.id === updated.id) setInspectAdmin(updated);
+        setConfirmAction(null);
+        await loadAdmins();
+      } else {
+        const res = await revokeAdminSessions(confirmAction.target.id);
+        toast.success(`${res.detail} (${res.revoked_sessions ?? 0} revoked)`);
+        setConfirmAction(null);
+      }
     } catch (err) {
-      setError(err);
+      setConfirmError(err);
+    } finally {
+      setConfirmBusy(false);
     }
   }
 
@@ -164,25 +192,15 @@ export function AdminAccountsPage() {
     }
   }
 
-  async function handleRevokeSessions(target: AdminUser) {
-    setError(null);
-    try {
-      const res = await revokeAdminSessions(target.id);
-      toast.success(`${res.detail} (${res.revoked_sessions ?? 0} revoked)`);
-    } catch (err) {
-      setError(err);
-    }
-  }
-
   async function handleResetPinSubmit(event: FormEvent) {
     event.preventDefault();
     if (!pinTarget) return;
     setResetPinError(null);
     if (resetPinValue.length < 4 || resetPinValue.length > 8) {
-      setResetPinError("New PIN must be 4 to 8 digits.");
+      setResetPinError(new Error("New PIN must be 4 to 8 digits."));
       return;
     }
-    setError(null);
+    setResettingPin(true);
     try {
       const res = await resetAdminPin(pinTarget.id, { new_pin: resetPinValue, revoke_sessions: true });
       toast.success(`${res.detail} (${res.revoked_sessions ?? 0} session(s) revoked)`);
@@ -191,7 +209,9 @@ export function AdminAccountsPage() {
       setResetPinError(null);
       await loadAdmins();
     } catch (err) {
-      setError(err);
+      setResetPinError(err);
+    } finally {
+      setResettingPin(false);
     }
   }
 
@@ -302,7 +322,11 @@ export function AdminAccountsPage() {
                   {data.results.map((item) => {
                     const manageable = canManageTarget(item);
                     return (
-                      <tr key={item.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={item.id}
+                        onClick={() => setInspectAdmin(item)}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3">
                           <div className="font-semibold text-ink">{item.username}</div>
                           <div className="text-[11px] text-ink-muted">{item.email}</div>
@@ -319,7 +343,7 @@ export function AdminAccountsPage() {
                             {item.is_locked_out ? <Badge tone="crimson">Locked</Badge> : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                           {manageable ? (
                             <div className="flex flex-wrap items-center justify-end gap-1.5">
                               <Button
@@ -329,6 +353,7 @@ export function AdminAccountsPage() {
                                 onClick={() => {
                                   setPinTarget(item);
                                   setResetPinValue("");
+                                  setResetPinError(null);
                                 }}
                               >
                                 Reset PIN
@@ -347,14 +372,20 @@ export function AdminAccountsPage() {
                                 variant="secondary"
                                 size="sm"
                                 leftIcon={<ShieldOff />}
-                                onClick={() => void handleRevokeSessions(item)}
+                                onClick={() => {
+                                  setConfirmError(null);
+                                  setConfirmAction({ kind: "revoke_sessions", target: item });
+                                }}
                               >
                                 Revoke
                               </Button>
                               <Button
                                 variant={item.is_active ? "danger-outline" : "primary"}
                                 size="sm"
-                                onClick={() => void handleToggleActive(item)}
+                                onClick={() => {
+                                  setConfirmError(null);
+                                  setConfirmAction({ kind: "toggle_active", target: item });
+                                }}
                               >
                                 {item.is_active ? "Deactivate" : "Activate"}
                               </Button>
@@ -407,17 +438,13 @@ export function AdminAccountsPage() {
         open={showCreate}
         onOpenChange={(open) => {
           setShowCreate(open);
-          if (!open) setCreateValidationError(null);
+          if (!open) setCreateDrawerError(null);
         }}
         title="Create Admin Account"
         description="Assign role, initial password, and security PIN."
       >
         <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4" noValidate>
-          {createValidationError ? (
-            <div role="alert" className="rounded-[var(--radius-control)] border border-danger-border bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
-              {createValidationError}
-            </div>
-          ) : null}
+          <ErrorBanner error={createDrawerError} />
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-1.5">
@@ -433,7 +460,7 @@ export function AdminAccountsPage() {
                 value={username}
                 onChange={(e) => {
                   setUsername(sanitizeUsername(e.target.value));
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
@@ -471,7 +498,7 @@ export function AdminAccountsPage() {
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value.trim().slice(0, 120));
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
@@ -489,7 +516,7 @@ export function AdminAccountsPage() {
                 value={otpEmail}
                 onChange={(e) => {
                   setOtpEmail(e.target.value.trim().slice(0, 120));
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
               />
@@ -509,7 +536,7 @@ export function AdminAccountsPage() {
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value.slice(0, 128));
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
@@ -531,7 +558,7 @@ export function AdminAccountsPage() {
                 value={pin}
                 onChange={(e) => {
                   setPin(sanitizePinDigits(e.target.value));
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs tabular-nums text-ink focus:border-brand"
@@ -569,11 +596,7 @@ export function AdminAccountsPage() {
         description="All active sessions for this admin will be revoked immediately."
       >
         <form onSubmit={(e) => void handleResetPinSubmit(e)} className="space-y-4" noValidate>
-          {resetPinError ? (
-            <div role="alert" className="rounded-[var(--radius-control)] border border-danger-border bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
-              {resetPinError}
-            </div>
-          ) : null}
+          <ErrorBanner error={resetPinError} />
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="reset-pin-input" className="block text-xs font-medium text-ink-secondary">
@@ -600,12 +623,136 @@ export function AdminAccountsPage() {
             <Button variant="secondary" size="md" onClick={() => setPinTarget(null)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="md" disabled={resetPinValue.length < 4}>
+            <Button type="submit" variant="primary" size="md" loading={resettingPin} disabled={resetPinValue.length < 4}>
               Reset PIN
             </Button>
           </div>
         </form>
       </Drawer>
+
+      {/* Themed Confirm Dialog: Revoke Sessions / Deactivate Admin (F2-85) */}
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmAction(null);
+            setConfirmError(null);
+          }
+        }}
+        title={
+          confirmAction?.kind === "revoke_sessions"
+            ? `Revoke All Sessions — ${confirmAction.target.username}`
+            : confirmAction?.kind === "toggle_active"
+              ? `${confirmAction.target.is_active ? "Deactivate" : "Activate"} Admin — ${confirmAction.target.username}`
+              : "Confirm Action"
+        }
+        description={
+          confirmAction?.kind === "revoke_sessions"
+            ? "Immediately terminates every active login session for this admin."
+            : confirmAction?.kind === "toggle_active" && confirmAction.target.is_active
+              ? "Deactivating prevents this admin from logging in and revokes active sessions."
+              : "Re-enables login access for this administrative account."
+        }
+        confirmLabel={
+          confirmAction?.kind === "revoke_sessions"
+            ? "Revoke Sessions"
+            : confirmAction?.kind === "toggle_active" && confirmAction.target.is_active
+              ? "Deactivate Account"
+              : "Activate Account"
+        }
+        tone={
+          confirmAction?.kind === "revoke_sessions" ||
+          (confirmAction?.kind === "toggle_active" && confirmAction.target.is_active)
+            ? "danger"
+            : "brand"
+        }
+        loading={confirmBusy}
+        error={confirmError}
+        onConfirm={executeConfirmedAction}
+      />
+
+      {/* Row-Click Side Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectAdmin)}
+        onOpenChange={(open) => !open && setInspectAdmin(null)}
+        title={inspectAdmin ? inspectAdmin.username : "Admin Details"}
+        description="Administrative account role, security policy, and lifecycle details."
+        badges={
+          inspectAdmin ? (
+            <>
+              <RoleBadge role={inspectAdmin.role} />
+              <Badge tone={inspectAdmin.is_active ? "emerald" : "neutral"}>
+                {inspectAdmin.is_active ? "Active" : "Inactive"}
+              </Badge>
+              {inspectAdmin.is_locked_out ? <Badge tone="crimson">Locked Out</Badge> : null}
+            </>
+          ) : null
+        }
+        sections={
+          inspectAdmin
+            ? [
+                {
+                  title: "Account Identity",
+                  fields: [
+                    { label: "Username", value: inspectAdmin.username, copyValue: inspectAdmin.username },
+                    { label: "Role Tier", value: inspectAdmin.role },
+                    { label: "Primary Email", value: inspectAdmin.email, copyValue: inspectAdmin.email },
+                    { label: "Effective OTP Email", value: inspectAdmin.effective_otp_email, copyValue: inspectAdmin.effective_otp_email },
+                    { label: "Account ID", value: inspectAdmin.id, copyValue: inspectAdmin.id, tabular: true, fullWidth: true },
+                  ],
+                },
+                {
+                  title: "Security & Audit",
+                  fields: [
+                    { label: "PIN Configured", value: inspectAdmin.has_pin_configured ? "Yes" : "No" },
+                    { label: "Locked Out", value: inspectAdmin.is_locked_out ? "Yes" : "No" },
+                    { label: "Created At", value: formatInspectorDate(inspectAdmin.created_at), tabular: true },
+                    { label: "Updated At", value: formatInspectorDate(inspectAdmin.updated_at), tabular: true },
+                  ],
+                },
+              ]
+            : []
+        }
+        footer={
+          inspectAdmin && canManageTarget(inspectAdmin) ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<KeyRound />}
+                onClick={() => {
+                  setPinTarget(inspectAdmin);
+                  setResetPinValue("");
+                  setResetPinError(null);
+                }}
+              >
+                Reset PIN
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<ShieldOff />}
+                onClick={() => {
+                  setConfirmError(null);
+                  setConfirmAction({ kind: "revoke_sessions", target: inspectAdmin });
+                }}
+              >
+                Revoke Sessions
+              </Button>
+              <Button
+                variant={inspectAdmin.is_active ? "danger-outline" : "primary"}
+                size="sm"
+                onClick={() => {
+                  setConfirmError(null);
+                  setConfirmAction({ kind: "toggle_active", target: inspectAdmin });
+                }}
+              >
+                {inspectAdmin.is_active ? "Deactivate" : "Activate"}
+              </Button>
+            </div>
+          ) : null
+        }
+      />
     </div>
   );
 }

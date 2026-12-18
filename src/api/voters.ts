@@ -180,6 +180,20 @@ export interface BlockCodeRecord {
   is_active: boolean;
 }
 
+export interface BlockSerialAssignmentRecord {
+  id: string;
+  block_code: string;
+  block_code_value: string;
+  serial_number: number;
+  citizen: string;
+  citizen_name: string;
+  citizen_masked_cnic: string;
+  created_at: string;
+  updated_at: string;
+  created_by: string | null;
+  updated_by: string | null;
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 const VOTER_TOKEN_STORAGE_KEY = "evoting_voter_access_token";
 
@@ -384,4 +398,16 @@ export function fetchBlockCodes(params?: {
   search?: string;
 }): Promise<PaginatedResponse<BlockCodeRecord>> {
   return apiRequest<PaginatedResponse<BlockCodeRecord>>(`/constituencies/blocks/${buildQueryString(params)}`);
+}
+
+export function fetchBlockSerialAssignments(params?: {
+  page?: number;
+  page_size?: number;
+  block_code?: string;
+  serial_number?: number;
+  search?: string;
+}): Promise<PaginatedResponse<BlockSerialAssignmentRecord>> {
+  return apiRequest<PaginatedResponse<BlockSerialAssignmentRecord>>(
+    `/voters/block-serials/${buildQueryString(params)}`,
+  );
 }

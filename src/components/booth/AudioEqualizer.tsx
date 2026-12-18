@@ -25,12 +25,12 @@ export function AudioEqualizer({ active, tone = "brand", className }: AudioEqual
   return (
     <span
       aria-hidden="true"
-      className={cn("inline-flex h-4 items-end gap-[2.5px]", className)}
+      className={cn("inline-flex h-3.5 w-4 items-end justify-center gap-[2px]", className)}
     >
       {BAR_PROFILES.map((bar, idx) => (
         <motion.span
           key={idx}
-          className={cn("block w-[3px] origin-bottom rounded-full", barColor)}
+          className={cn("block w-[2.5px] origin-bottom rounded-full", barColor)}
           style={{ height: "100%" }}
           animate={
             active

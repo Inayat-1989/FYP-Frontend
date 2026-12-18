@@ -24,7 +24,7 @@ let activeAudio: HTMLAudioElement | null = null;
 let activeAbortController: AbortController | null = null;
 let activeSpeakSequence = 0;
 
-let livePlaybackRate = 1;
+let livePlaybackRate = 1.12;
 let liveVolume = 1;
 let liveMuted = false;
 
@@ -49,7 +49,7 @@ export function getSpokenDigit(digit: string, lang: TtsLanguage): string {
 }
 
 /**
- * Immediately update playback speed (0.5x, 1x, 1.5x, 2x) even on currently playing audio.
+ * Immediately update playback speed (0.5x - 2x) even on currently playing audio.
  */
 export function setActivePlaybackRate(rate: number): void {
   livePlaybackRate = Math.min(2, Math.max(0.5, rate));
@@ -96,59 +96,10 @@ export function stopSpeaking(): void {
     activeAudio.currentTime = 0;
     activeAudio = null;
   }
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-  }
-}
-
-function findNativeVoice(lang: TtsLanguage): SpeechSynthesisVoice | null {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-    return null;
-  }
-  const voices = window.speechSynthesis.getVoices();
-  const prefix = lang === "ur" ? "ur" : "en";
-  return voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ?? null;
-}
-
-function fallbackBrowserSpeech(text: string, opts: SpeakOptions, seq: number): void {
-  if (opts.muted || liveMuted) {
-    opts.onEnd?.();
-    return;
-  }
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-    opts.onError?.();
-    return;
-  }
-  const lang = opts.lang ?? "ur";
-  const matchedVoice = findNativeVoice(lang);
-  // Never pass Urdu script to an English-only Windows SAPI voice (it skips Urdu and only reads digits).
-  if (lang === "ur" && !matchedVoice) {
-    opts.onError?.();
-    return;
-  }
-
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = lang === "ur" ? "ur-PK" : "en-PK";
-  utterance.rate = Math.min(2, Math.max(0.5, opts.rate ?? livePlaybackRate));
-  utterance.volume = Math.min(1, Math.max(0.1, opts.volume ?? liveVolume));
-  if (matchedVoice) {
-    utterance.voice = matchedVoice;
-  }
-  utterance.onstart = () => {
-    if (seq === activeSpeakSequence) opts.onStart?.();
-  };
-  utterance.onend = () => {
-    if (seq === activeSpeakSequence) opts.onEnd?.();
-  };
-  utterance.onerror = () => {
-    if (seq === activeSpeakSequence) opts.onError?.();
-  };
-  window.speechSynthesis.speak(utterance);
 }
 
 async function fetchTtsBlobUrl(text: string, lang: TtsLanguage, signal?: AbortSignal): Promise<string> {
-  const cacheKey = `${lang}::${text}`;
+  const cacheKey = `v3::${lang}::${text}`;
   const cached = audioBlobUrlCache.get(cacheKey);
   if (cached) return cached;
 
@@ -183,11 +134,29 @@ async function fetchTtsBlobUrl(text: string, lang: TtsLanguage, signal?: AbortSi
   return work;
 }
 
+/**
+ * Pre-warm digit & core cue clips gently (2 at a time) so the single neural TTS upstream
+ * is never rate-limited by a 13-request burst on page load.
+ */
 export async function prewarmDigitClips(lang: TtsLanguage): Promise<void> {
-  const digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-  await Promise.allSettled(digits.map((d) => fetchTtsBlobUrl(getSpokenDigit(d, lang), lang)));
+  const digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => getSpokenDigit(d, lang));
+  const coreCues =
+    lang === "ur"
+      ? ["آخری ہندسہ مٹا دیا گیا۔", "تصدیق کر دی گئی ہے۔", "منسوخ کر دیا گیا۔"]
+      : ["Deleted the last digit.", "Confirmed.", "Cancelled."];
+  const phrases = [...digits, ...coreCues];
+
+  for (let i = 0; i < phrases.length; i += 2) {
+    const batch = phrases.slice(i, i + 2);
+    await Promise.allSettled(batch.map((phrase) => fetchTtsBlobUrl(phrase, lang)));
+  }
 }
 
+/**
+ * Strict Single-Voice Neural TTS Player:
+ * Locked 100% to backend neural voice (ur-PK-UzmaNeural / en-GB-SoniaNeural).
+ * Never switches to browser window.speechSynthesis or secondary voices.
+ */
 export async function speakText(text: string, langOrOptions: TtsLanguage | SpeakOptions = "ur"): Promise<void> {
   const cleaned = text.trim();
   if (!cleaned || typeof window === "undefined") return;
@@ -207,12 +176,25 @@ export async function speakText(text: string, langOrOptions: TtsLanguage | Speak
   const controller = new AbortController();
   activeAbortController = controller;
 
-  let blobUrl: string;
-  try {
-    blobUrl = await fetchTtsBlobUrl(cleaned, lang, controller.signal);
-  } catch {
+  let blobUrl: string | null = null;
+  const retryDelays = [0, 260, 650];
+  for (const delay of retryDelays) {
+    if (delay > 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, delay));
+    }
     if (controller.signal.aborted || seq !== activeSpeakSequence) return;
-    fallbackBrowserSpeech(cleaned, { ...opts, rate, volume }, seq);
+    try {
+      blobUrl = await fetchTtsBlobUrl(cleaned, lang, controller.signal);
+      break;
+    } catch {
+      if (controller.signal.aborted || seq !== activeSpeakSequence) return;
+    }
+  }
+
+  if (!blobUrl) {
+    if (seq === activeSpeakSequence) {
+      opts.onError?.();
+    }
     return;
   }
 
@@ -243,7 +225,7 @@ export async function speakText(text: string, langOrOptions: TtsLanguage | Speak
   audio.onerror = () => {
     if (seq === activeSpeakSequence) {
       activeAudio = null;
-      fallbackBrowserSpeech(cleaned, { ...opts, rate, volume }, seq);
+      opts.onError?.();
     }
   };
 
@@ -256,7 +238,7 @@ export async function speakText(text: string, langOrOptions: TtsLanguage | Speak
       opts.onBlocked?.();
       return;
     }
-    fallbackBrowserSpeech(cleaned, { ...opts, rate, volume }, seq);
+    opts.onError?.();
   }
 }
 

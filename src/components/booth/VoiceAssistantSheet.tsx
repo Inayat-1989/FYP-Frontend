@@ -3,11 +3,12 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { playEarcon } from "@/accessibility/earcons";
 import type { SttStatus } from "@/accessibility/sttEngine";
 import type { TtsLanguage } from "@/accessibility/tts";
-import { askScopedAssistant, type AiConversationTurn, type AiScreenName } from "@/api/ai";
+import { routeVoiceUtterance, type AiConversationTurn, type AiScreenName } from "@/api/ai";
 import { AudioEqualizer } from "@/components/booth/AudioEqualizer";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
+import { resolveBilingualError } from "@/lib/bilingualErrors";
 import { cn } from "@/lib/cn";
 
 export interface ChatMessage {
@@ -19,6 +20,7 @@ export interface ChatMessage {
 
 export interface VoiceAssistantSheetHandle {
   submitVoiceQuestion: (spokenText: string) => Promise<void>;
+  recordBackgroundExchange: (userText: string, replyText: string, refusedPartisan?: boolean) => void;
 }
 
 export interface VoiceAssistantSheetProps {
@@ -26,9 +28,12 @@ export interface VoiceAssistantSheetProps {
   onOpenChange: (open: boolean) => void;
   language: TtsLanguage;
   screen?: AiScreenName;
+  screenState?: Record<string, unknown>;
   sttStatus: SttStatus;
   onToggleMic: () => void;
   onSpeakReply: (text: string, lang: TtsLanguage) => void;
+  onTryGlobalCommand?: (text: string) => boolean;
+  onExecuteAction?: (action: string, payload: Record<string, unknown>, spokenReply: string) => void;
 }
 
 const QUICK_PROMPTS_EN = [
@@ -47,7 +52,18 @@ const QUICK_PROMPTS_UR = [
 
 export const VoiceAssistantSheet = forwardRef<VoiceAssistantSheetHandle, VoiceAssistantSheetProps>(
   function VoiceAssistantSheet(
-    { open, onOpenChange, language, screen = "PRE_VOTING_LOGIN", sttStatus, onToggleMic, onSpeakReply },
+    {
+      open,
+      onOpenChange,
+      language,
+      screen = "PRE_VOTING_LOGIN",
+      screenState,
+      sttStatus,
+      onToggleMic,
+      onSpeakReply,
+      onTryGlobalCommand,
+      onExecuteAction,
+    },
     ref,
   ) {
     const isUrdu = language === "ur";
@@ -86,50 +102,61 @@ export const VoiceAssistantSheet = forwardRef<VoiceAssistantSheetHandle, VoiceAs
         const trimmed = rawText.trim();
         if (!trimmed || busy) return;
 
+        // Universal Command Executor: execute global booth commands immediately (<1ms)
+        // WITHOUT closing the chat (except close chat / logout) and WITHOUT polluting chat history!
+        if (onTryGlobalCommand?.(trimmed)) {
+          setQuestion("");
+          window.setTimeout(() => inputRef.current?.focus(), 30);
+          return;
+        }
+
         const userMsg: ChatMessage = {
           id: `u-${Date.now()}`,
           role: "user",
           text: trimmed,
         };
 
-        const priorTurns: AiConversationTurn[] = messagesRef.current.slice(-6).map((m) => ({
+        const priorTurns: AiConversationTurn[] = messagesRef.current.slice(-8).map((m) => ({
           role: m.role,
           text: m.text,
         }));
 
-        // Append user message at the BOTTOM immediately
-        setMessages((prev) => [...prev, userMsg]);
         setQuestion("");
         setBusy(true);
         setError(null);
 
         try {
-          const response = await askScopedAssistant({
-            question: trimmed,
+          const response = await routeVoiceUtterance({
+            utterance: trimmed,
             language,
             screen,
+            source: "chat_drawer",
+            screen_state: screenState ?? {},
             history: priorTurns,
           });
           const spoken = isUrdu
             ? response.reply_ur || response.reply
             : response.reply_en || response.reply;
 
-          const assistantMsg: ChatMessage = {
-            id: `a-${Date.now()}`,
-            role: "assistant",
-            text: spoken,
-            refusedPartisan: response.refused_partisan,
-          };
-
-          // Append assistant reply at the BOTTOM
-          setMessages((prev) => [...prev, assistantMsg]);
-          playEarcon(response.refused_partisan ? "error" : "confirm");
-          // Always speak the assistant reply immediately via TTS
-          onSpeakReply(spoken, language);
-        } catch {
-          const fallbackErr = isUrdu
-            ? "معذرت، مددگار اس وقت دستیاب نہیں ہے۔ براہ کرم دوبارہ کوشش کریں۔"
-            : "Sorry, the assistant is temporarily unavailable. Please try again.";
+          if (response.mode === "ACTION" && response.action && response.action !== "OPEN_CHATBOT" && onExecuteAction) {
+            // AI-resolved command (e.g. "screen is too bright", "take off that last digit"):
+            // Execute cleanly without adding command clutter to the Q&A chat history.
+            playEarcon("confirm");
+            onExecuteAction(response.action, response.payload ?? {}, spoken);
+          } else {
+            // Genuine AI Q&A answer -> append user question + AI reply to chat history and speak aloud.
+            const assistantMsg: ChatMessage = {
+              id: `a-${Date.now()}`,
+              role: "assistant",
+              text: spoken,
+              refusedPartisan: response.refused_partisan,
+            };
+            setMessages((prev) => [...prev, userMsg, assistantMsg]);
+            playEarcon(response.refused_partisan ? "error" : "confirm");
+            onSpeakReply(spoken, language);
+          }
+        } catch (err) {
+          const fallbackErr = resolveBilingualError(err, language);
           setError(fallbackErr);
           playEarcon("error");
           onSpeakReply(fallbackErr, language);
@@ -138,15 +165,28 @@ export const VoiceAssistantSheet = forwardRef<VoiceAssistantSheetHandle, VoiceAs
           window.setTimeout(() => inputRef.current?.focus(), 30);
         }
       },
-      [busy, isUrdu, language, onSpeakReply, screen],
+      [busy, isUrdu, language, onExecuteAction, onSpeakReply, onTryGlobalCommand, screen, screenState],
+    );
+
+    const recordBackgroundExchange = useCallback(
+      (userText: string, replyText: string, refusedPartisan = false) => {
+        const now = Date.now();
+        setMessages((prev) => [
+          ...prev,
+          { id: `bg-u-${now}`, role: "user", text: userText },
+          { id: `bg-a-${now + 1}`, role: "assistant", text: replyText, refusedPartisan },
+        ]);
+      },
+      [],
     );
 
     useImperativeHandle(
       ref,
       () => ({
         submitVoiceQuestion: submitQuestion,
+        recordBackgroundExchange,
       }),
-      [submitQuestion],
+      [recordBackgroundExchange, submitQuestion],
     );
 
     function handleFormSubmit(event: FormEvent) {
@@ -274,6 +314,7 @@ export const VoiceAssistantSheet = forwardRef<VoiceAssistantSheetHandle, VoiceAs
           {/* Chronological Conversation Messages (oldest top -> newest bottom) */}
           {messages.map((msg) => {
             const isUser = msg.role === "user";
+            const msgHasUrdu = /[\u0600-\u06FF]/.test(msg.text);
             return (
               <div key={msg.id} className={cn("flex items-start gap-2.5", isUser ? "justify-end" : "justify-start")}>
                 {!isUser ? (
@@ -290,7 +331,13 @@ export const VoiceAssistantSheet = forwardRef<VoiceAssistantSheetHandle, VoiceAs
                       : "border border-hairline bg-card text-ink shadow-[var(--shadow-xs)]",
                   )}
                 >
-                  <p className={cn("leading-relaxed whitespace-pre-wrap break-words", isUrdu && "font-urdu-text text-base leading-loose")}>
+                  <p
+                    dir={msgHasUrdu ? "rtl" : "ltr"}
+                    className={cn(
+                      "leading-relaxed whitespace-pre-wrap break-words",
+                      msgHasUrdu && "font-urdu-text text-base leading-loose text-right",
+                    )}
+                  >
                     {msg.text}
                   </p>
 

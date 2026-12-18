@@ -114,13 +114,22 @@ export function FinalReviewCastView({
                 </div>
               ) : naCandidate ? (
                 <div className="mt-4 flex items-center gap-3">
-                  <ElectoralSymbolBadge symbolName={naCandidate.symbol_name} highContrast={highContrast} selected />
+                  <ElectoralSymbolBadge
+                    symbolName={naCandidate.symbol_name}
+                    symbolImageUrl={naCandidate.symbol_image_url}
+                    highContrast={highContrast}
+                    selected
+                  />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className={cn("truncate text-base font-semibold text-ink", isUrdu && "font-urdu-text text-xl")}>
                       {isUrdu ? naCandidate.full_name_ur || naCandidate.full_name : naCandidate.full_name}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-secondary">
-                      <PartyFlagBadge partyName={naCandidate.party_name} highContrast={highContrast} />
+                      <PartyFlagBadge
+                        partyName={naCandidate.party_name}
+                        flagImageUrl={naCandidate.party_flag_url}
+                        highContrast={highContrast}
+                      />
                       <span className={cn(isUrdu && "font-urdu-text text-sm")}>
                         {isUrdu ? naCandidate.party_name_ur || naCandidate.party_name : naCandidate.party_name}
                       </span>
@@ -177,13 +186,22 @@ export function FinalReviewCastView({
                 </div>
               ) : paCandidate ? (
                 <div className="mt-4 flex items-center gap-3">
-                  <ElectoralSymbolBadge symbolName={paCandidate.symbol_name} highContrast={highContrast} selected />
+                  <ElectoralSymbolBadge
+                    symbolName={paCandidate.symbol_name}
+                    symbolImageUrl={paCandidate.symbol_image_url}
+                    highContrast={highContrast}
+                    selected
+                  />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className={cn("truncate text-base font-semibold text-ink", isUrdu && "font-urdu-text text-xl")}>
                       {isUrdu ? paCandidate.full_name_ur || paCandidate.full_name : paCandidate.full_name}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-secondary">
-                      <PartyFlagBadge partyName={paCandidate.party_name} highContrast={highContrast} />
+                      <PartyFlagBadge
+                        partyName={paCandidate.party_name}
+                        flagImageUrl={paCandidate.party_flag_url}
+                        highContrast={highContrast}
+                      />
                       <span className={cn(isUrdu && "font-urdu-text text-sm")}>
                         {isUrdu ? paCandidate.party_name_ur || paCandidate.party_name : paCandidate.party_name}
                       </span>

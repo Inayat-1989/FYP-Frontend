@@ -9,6 +9,7 @@ import { AdminAuthProvider } from "./context/AdminAuthContext";
 import { BoothAccessibilityProvider } from "./context/BoothAccessibilityContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { AdminAccountsPage } from "./pages/admin/AdminAccountsPage";
+import { AdminApprovalsPage } from "./pages/admin/AdminApprovalsPage";
 import { AdminAuditPage } from "./pages/admin/AdminAuditPage";
 import { AdminCandidatesPage } from "./pages/admin/AdminCandidatesPage";
 import { AdminDashboardPage } from "./pages/admin/AdminDashboardPage";
@@ -102,6 +103,7 @@ export function App() {
                       <Route path="imports" element={<AdminImportsPage />} />
                       <Route path="results" element={<AdminResultsPage />} />
                       <Route path="voters" element={<AdminVotersPage />} />
+                      <Route path="approvals" element={<AdminApprovalsPage />} />
                       <Route
                         path="accounts"
                         element={

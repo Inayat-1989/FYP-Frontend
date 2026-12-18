@@ -135,14 +135,23 @@ export function BallotSelectionView({
                 {selectedCandidate.display_number}
               </span>
 
-              <ElectoralSymbolBadge symbolName={selectedCandidate.symbol_name} highContrast={highContrast} selected />
+              <ElectoralSymbolBadge
+                symbolName={selectedCandidate.symbol_name}
+                symbolImageUrl={selectedCandidate.symbol_image_url}
+                highContrast={highContrast}
+                selected
+              />
 
               <div className="min-w-0 flex-1 space-y-1">
                 <div className={cn("text-lg font-semibold text-ink", isUrdu && "font-urdu-text text-2xl")}>
                   {isUrdu ? selectedCandidate.full_name_ur || selectedCandidate.full_name : selectedCandidate.full_name}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
-                  <PartyFlagBadge partyName={selectedCandidate.party_name} highContrast={highContrast} />
+                  <PartyFlagBadge
+                    partyName={selectedCandidate.party_name}
+                    flagImageUrl={selectedCandidate.party_flag_url}
+                    highContrast={highContrast}
+                  />
                   <span className={cn(isUrdu && "font-urdu-text text-base")}>
                     {isUrdu ? selectedCandidate.party_name_ur || selectedCandidate.party_name : selectedCandidate.party_name}
                   </span>
@@ -239,7 +248,11 @@ export function BallotSelectionView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-                        <PartyFlagBadge partyName={candidate.party_name} highContrast={highContrast} />
+                        <PartyFlagBadge
+                          partyName={candidate.party_name}
+                          flagImageUrl={candidate.party_flag_url}
+                          highContrast={highContrast}
+                        />
                         <span className={cn("truncate", isUrdu && "font-urdu-text text-sm")}>
                           {isUrdu ? candidate.party_name_ur || candidate.party_name : candidate.party_name}
                         </span>
@@ -253,6 +266,7 @@ export function BallotSelectionView({
                     {/* Electoral Symbol Visual */}
                     <ElectoralSymbolBadge
                       symbolName={candidate.symbol_name}
+                      symbolImageUrl={candidate.symbol_image_url}
                       highContrast={highContrast}
                       selected={isSelected}
                     />

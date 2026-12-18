@@ -22,20 +22,19 @@ import {
   buildBackspaceScript,
   buildButtonClickScript,
   buildCnicMaxLengthScript,
-  buildDigitEchoScript,
   buildEscClearScript,
   buildInvalidKeyScript,
   buildLoginDefaultNarration,
-  buildTypingIdleReminderScript,
+  buildLoginRepeatingGuidanceScript,
+  buildLoginWelcomeOnceScript,
   buildVerifiedBoothDefaultNarration,
 } from "@/accessibility/boothScripts";
 import { playEarcon } from "@/accessibility/earcons";
 import { SttVoiceEngine, type SttSnapshot } from "@/accessibility/sttEngine";
-import { prewarmDigitClips } from "@/accessibility/tts";
+import { getSpokenDigit, prewarmDigitClips } from "@/accessibility/tts";
 import { TtsQueueEngine, type TtsEngineSnapshot } from "@/accessibility/ttsEngine";
 import { performWebAuthnAuthentication } from "@/accessibility/webauthn";
-import { interpretVoiceUtterance, type AiScreenName } from "@/api/ai";
-import { ApiError } from "@/api/client";
+import { fetchAiHealth, routeVoiceUtterance, type AiScreenName } from "@/api/ai";
 import {
   fetchPreVotingGuidance,
   fetchVoterSessionMe,
@@ -56,6 +55,7 @@ import { VoiceAssistantSheet, type VoiceAssistantSheetHandle } from "@/component
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useBoothAccessibility } from "@/context/BoothAccessibilityContext";
+import { resolveBilingualError } from "@/lib/bilingualErrors";
 import { cn } from "@/lib/cn";
 import {
   AuthenticatedVotingBooth,
@@ -70,47 +70,115 @@ function formatCnicDisplay(rawDigits: string): string {
   return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`;
 }
 
-function resolveBilingualError(err: unknown, lang: PreferredLanguage): string {
-  if (err instanceof ApiError) {
-    const details = err.details && typeof err.details === "object" ? (err.details as Record<string, unknown>) : null;
-    if (lang === "ur" && typeof details?.accessible_message_ur === "string" && details.accessible_message_ur.trim()) {
-      return details.accessible_message_ur;
+const SPOKEN_DIGIT_MAP: Record<string, string> = {
+  "0": "0",
+  zero: "0",
+  oh: "0",
+  sifr: "0",
+  sifar: "0",
+  صفر: "0",
+  "1": "1",
+  one: "1",
+  aik: "1",
+  ek: "1",
+  ایک: "1",
+  "2": "2",
+  two: "2",
+  to: "2",
+  do: "2",
+  دو: "2",
+  "3": "3",
+  three: "3",
+  teen: "3",
+  تین: "3",
+  "4": "4",
+  four: "4",
+  for: "4",
+  chaar: "4",
+  char: "4",
+  چار: "4",
+  "5": "5",
+  five: "5",
+  paanch: "5",
+  panch: "5",
+  پانچ: "5",
+  "6": "6",
+  six: "6",
+  chay: "6",
+  che: "6",
+  چھ: "6",
+  "7": "7",
+  seven: "7",
+  saat: "7",
+  sat: "7",
+  سات: "7",
+  "8": "8",
+  eight: "8",
+  aath: "8",
+  ath: "8",
+  آٹھ: "8",
+  "9": "9",
+  nine: "9",
+  nau: "9",
+  نو: "9",
+};
+
+const SPOKEN_DIGIT_FILLERS = new Set([
+  "enter",
+  "type",
+  "add",
+  "number",
+  "digit",
+  "digits",
+  "cnic",
+  "my",
+  "is",
+  "dash",
+  "نمبر",
+  "ہندسہ",
+  "ہندسے",
+  "درج",
+  "لکھیں",
+]);
+
+/**
+ * Instant <1ms local parser for spoken CNIC digits (ASCII 0-9, Urdu ۰-۹, EN/UR/Roman-UR digit words).
+ * Returns extracted digits if the utterance is purely/mostly digits or a full 13-digit CNIC.
+ */
+function extractSpokenCnicDigits(transcript: string): string | null {
+  const normalized = transcript
+    .replace(/[۰-۹]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
+    .trim()
+    .toLowerCase();
+  if (!normalized) return null;
+
+  const tokens = normalized
+    .split(/[\s-]+/)
+    .map((t) => t.replace(/^[.,!؟?۔'"-]+|[.,!؟?۔'"-]+$/g, ""))
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+
+  let collected = "";
+  let nonDigitTokens = 0;
+  for (const tok of tokens) {
+    if (/^\d+$/.test(tok)) {
+      collected += tok;
+    } else if (SPOKEN_DIGIT_MAP[tok]) {
+      collected += SPOKEN_DIGIT_MAP[tok];
+    } else if (SPOKEN_DIGIT_FILLERS.has(tok)) {
+      continue;
+    } else {
+      nonDigitTokens += 1;
     }
-    if (lang === "en" && typeof details?.accessible_message_en === "string" && details.accessible_message_en.trim()) {
-      return details.accessible_message_en;
-    }
-    if (lang === "ur") {
-      if (err.code === "CITIZEN_NOT_DISABLED_MVP") {
-        return "معذرت، آپ کا شناختی کارڈ بصارت سے محروم یا معذور ووٹر کے طور پر درج نہیں ہے، اس لیے آپ لاگ ان نہیں کر سکتے۔";
-      }
-      if (err.code === "CITIZEN_NOT_FOUND") {
-        return "یہ شناختی کارڈ نمبر ووٹر ریکارڈ میں موجود نہیں ہے۔ براہ کرم اپنا تیرہ ہندسوں کا نمبر چیک کر کے دوبارہ درج کریں۔";
-      }
-      if (err.code === "CITIZEN_DECEASED") {
-        return "یہ شناختی کارڈ ریکارڈ وفات شدہ کے طور پر درج ہے، اس لیے لاگ ان ممکن نہیں۔";
-      }
-      if (err.code === "BIOMETRIC_NOT_ENROLLED") {
-        return "آپ کا فنگر پرنٹ ابھی رجسٹر نہیں ہوا۔ براہ کرم پولنگ افسر سے اپنا فنگر پرنٹ رجسٹر کروائیں۔";
-      }
-      if (err.code === "NO_OPEN_ELECTION") {
-        return "اس وقت کوئی الیکشن ووٹنگ کے لیے کھلا نہیں ہے۔ براہ کرم پولنگ افسر کا انتظار کریں۔";
-      }
-    }
-    return err.accessibleMessage;
   }
 
-  if (err instanceof DOMException && err.name === "NotAllowedError") {
-    return lang === "ur"
-      ? "فنگر پرنٹ کی تصدیق منسوخ ہو گئی یا وقت ختم ہو گیا۔ دوبارہ کوشش کرنے کے لیے انٹر دبائیں۔"
-      : "Fingerprint verification was cancelled or timed out. Press Enter to try again.";
+  if (!collected) return null;
+  if (collected.length === 13) return collected;
+  if (nonDigitTokens === 0 && collected.length >= 1 && collected.length <= 13) {
+    return collected;
   }
-
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  return lang === "ur"
-    ? "تصدیق کے دوران خرابی پیش آئی۔ براہ کرم دوبارہ کوشش کریں۔"
-    : "Something went wrong during verification. Please try again.";
+  return null;
 }
 
 export function GuidedPreVotingPage() {
@@ -128,6 +196,7 @@ export function GuidedPreVotingPage() {
   const [assistantOpen, setAssistantOpen] = useState(false);
 
   const [boothSession, setBoothSession] = useState<VoterSessionMeResponse | null>(null);
+  const [justVerifiedLogin, setJustVerifiedLogin] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -198,6 +267,13 @@ export function GuidedPreVotingPage() {
     });
 
     void prewarmDigitClips("ur");
+    void fetchAiHealth()
+      .then((health) => {
+        sttEngine.setBackendSttEnabled(Boolean(health.stt_enabled));
+      })
+      .catch(() => {
+        // Browser Web Speech API remains primary when offline
+      });
     return () => {
       unsubTts();
       unsubStt();
@@ -233,9 +309,39 @@ export function GuidedPreVotingPage() {
     sttEngine.setLanguage(language);
   }, [language, sttEngine]);
 
-  // Keep repeat explicitly enabled by default & unlock browser autoplay on ANY key/pointer gesture (non-swallowing)
+  useEffect(() => {
+    sttEngine.setBargeInMode(booth.bargeInMode);
+  }, [booth.bargeInMode, sttEngine]);
+
+  // Sync root <html> data-contrast cleanly (and clear any stale admin data-theme) so the entire page,
+  // body canvas, buttons, and portaled Drawer ALWAYS switch together between High and Standard contrast.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.removeAttribute("data-theme");
+    if (booth.highContrast) {
+      root.setAttribute("data-contrast", "high");
+    } else {
+      root.removeAttribute("data-contrast");
+    }
+    return () => {
+      root.removeAttribute("data-contrast");
+    };
+  }, [booth.highContrast]);
+
+  // Keep repeat explicitly enabled by default & unlock browser autoplay on ANY key/pointer/touch gesture (non-swallowing)
   useEffect(() => {
     ttsEngine.setRepeatEnabled(true);
+    const unlock = () => {
+      ttsEngine.unlockAutoplay();
+    };
+    window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+    window.addEventListener("keydown", unlock, { capture: true, passive: true });
+    window.addEventListener("touchstart", unlock, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+      window.removeEventListener("touchstart", unlock, { capture: true });
+    };
   }, [ttsEngine]);
 
   // Note: Continuous auto-mic / STT debugging is deferred to post-core backlog (EVOT-78) so it never interferes with TTS autoplay.
@@ -279,10 +385,15 @@ export function GuidedPreVotingPage() {
   useEffect(() => {
     let active = true;
 
-    // Start immediate default narration on mount (repeats every 5s by default) without waiting for network round-trip
+    // Stage 1: Speak full welcome ONCE on landing; Stage 2: Repeat concise state-aware guidance (or full entered CNIC)
     const bootLang = languageRef.current;
     if (!getStoredVoterToken()) {
-      ttsEngine.setDefaultMessage(buildLoginDefaultNarration(bootLang, null), bootLang, { speakIfIdle: true });
+      ttsEngine.setDefaultMessage(buildLoginRepeatingGuidanceScript("", bootLang), bootLang);
+      ttsEngine.enqueue(buildLoginWelcomeOnceScript(bootLang, null), bootLang, {
+        priority: "P0_CRITICAL",
+        interrupt: true,
+        clearPreviousLatest: true,
+      });
     }
 
     void (async () => {
@@ -306,10 +417,10 @@ export function GuidedPreVotingPage() {
         }
 
         const lang = languageRef.current;
-        const initialDefault = restoredSession
+        const repeatingDefault = restoredSession
           ? buildVerifiedBoothDefaultNarration(lang, restoredSession.voter)
-          : buildLoginDefaultNarration(lang, res);
-        ttsEngine.setDefaultMessage(initialDefault, lang, { speakIfIdle: true });
+          : buildLoginRepeatingGuidanceScript(cnicDigitsRef.current, lang);
+        ttsEngine.setDefaultMessage(repeatingDefault, lang);
       } catch (err) {
         if (!active) return;
         const lang = languageRef.current;
@@ -386,12 +497,14 @@ export function GuidedPreVotingPage() {
         focusAndScrollToCnic(false);
         return;
       }
+      languageRef.current = next;
       booth.setLanguage(next);
+      sttEngine.clearTranscript();
       playEarcon("tick");
       void prewarmDigitClips(next);
       const nextDefault = boothSessionRef.current
         ? buildVerifiedBoothDefaultNarration(next, boothSessionRef.current.voter)
-        : buildLoginDefaultNarration(next, guidanceRef.current);
+        : buildLoginRepeatingGuidanceScript(cnicDigitsRef.current, next);
       ttsEngine.setDefaultMessage(nextDefault, next);
       const switchAck = buildButtonClickScript(next === "ur" ? "SWITCH_TO_URDU" : "SWITCH_TO_ENGLISH", next);
       ttsEngine.enqueue(`${switchAck} ${nextDefault}`, next, {
@@ -423,11 +536,13 @@ export function GuidedPreVotingPage() {
     // Esc is STRICTLY Clear / Cancel — NEVER silences audio!
     const lang = languageRef.current;
     const wasEmpty = cnicDigitsRef.current.length === 0 && feedbackRef.current === null;
+    cnicDigitsRef.current = "";
     setCnicDigits("");
     setFeedback(null);
     setPhase("cnic");
     playEarcon("tick");
 
+    ttsEngine.setDefaultMessage(buildLoginRepeatingGuidanceScript("", lang), lang);
     const script = buildEscClearScript(wasEmpty, lang);
     ttsEngine.enqueue(script, lang, {
       priority: wasEmpty ? "ACTION" : "CRITICAL",
@@ -449,31 +564,30 @@ export function GuidedPreVotingPage() {
       setFeedback(null);
       ttsEngine.clearLatestContext();
 
+      // Queue EVERY newly entered/spoken digit non-interruptibly in exact order
+      // so the blind voter clearly hears every single digit as they enter it.
       if (next.length > prev.length) {
-        const addedDigit = next[next.length - 1];
-        const { digitClip, milestoneClip } = buildDigitEchoScript(addedDigit, next.length, lang);
-        ttsEngine.enqueue(digitClip, lang, {
-          priority: "ACTION",
-          interrupt: true,
-          coalesceKey: "digit",
-        });
-        if (milestoneClip) {
-          ttsEngine.enqueue(milestoneClip, lang, {
-            priority: "ACTION",
-            coalesceKey: "milestone",
+        const addedSlice = next.slice(prev.length);
+        for (const ch of addedSlice) {
+          ttsEngine.enqueue(getSpokenDigit(ch, lang), lang, {
+            priority: "P2_ACTION",
+            interrupt: false,
+            nonInterruptible: true,
           });
         }
       } else if (next.length < prev.length) {
         const deletedDigit = prev[prev.length - 1] ?? null;
         ttsEngine.enqueue(buildBackspaceScript(deletedDigit, lang), lang, {
-          priority: "ACTION",
+          priority: "P2_ACTION",
           interrupt: true,
-          coalesceKey: "digit",
+          nonInterruptible: true,
         });
       }
 
-      const idleText = buildTypingIdleReminderScript(next.length, lang);
-      ttsEngine.notifyUserTyping(idleText ? { text: idleText, lang } : null);
+      // Stage 2 repeating guidance + 2.5s idle full-CNIC digit-by-digit read-back (interruptible by barge-in/typing)
+      const fullReadback = buildLoginRepeatingGuidanceScript(next, lang);
+      ttsEngine.setDefaultMessage(fullReadback, lang);
+      ttsEngine.notifyUserTyping(next.length > 0 ? { text: fullReadback, lang } : null, 2500);
     },
     [ttsEngine],
   );
@@ -558,20 +672,16 @@ export function GuidedPreVotingPage() {
           voter: verified.voter,
           navigation_hints: verified.navigation_hints,
         };
+        ttsEngine.unlockAutoplay();
+        const boothDefault = buildVerifiedBoothDefaultNarration(lang, nextSession.voter);
+        ttsEngine.setDefaultMessage(boothDefault, lang);
+        setJustVerifiedLogin(true);
         setBoothSession(nextSession);
         setRemainingSeconds(verified.session.remaining_seconds);
         setCnicDigits("");
         setPhase("cnic");
         setFeedback(null);
         playEarcon("confirm");
-
-        const boothDefault = buildVerifiedBoothDefaultNarration(lang, nextSession.voter);
-        ttsEngine.setDefaultMessage(boothDefault, lang);
-        const successMsg =
-          lang === "ur"
-            ? `فنگر پرنٹ کی تصدیق کامیاب ہو گئی۔ ${boothDefault}`
-            : `Fingerprint verified successfully. ${boothDefault}`;
-        ttsEngine.enqueue(successMsg, lang, { priority: "CRITICAL", interrupt: true, clearPreviousLatest: true });
       } catch (err) {
         const message = resolveBilingualError(err, lang);
         setPhase("cnic");
@@ -602,6 +712,7 @@ export function GuidedPreVotingPage() {
       } finally {
         setStoredVoterToken(null);
         setBoothSession(null);
+        setJustVerifiedLogin(false);
         setActiveAiScreen("PRE_VOTING_LOGIN");
         setCnicDigits("");
         setRemainingSeconds(0);
@@ -687,6 +798,25 @@ export function GuidedPreVotingPage() {
     focusAndScrollToCnic(false);
   }, [booth, focusAndScrollToCnic, ttsEngine]);
 
+  const setExplicitHighContrast = useCallback(
+    (enabled: boolean) => {
+      booth.setHighContrast(enabled);
+      playEarcon("tick");
+      const lang = languageRef.current;
+      const msg =
+        lang === "ur"
+          ? enabled
+            ? "ہائی کنٹراسٹ موڈ آن ہو گیا۔"
+            : "عام کلر موڈ بحال ہو گیا۔"
+          : enabled
+            ? "High contrast mode enabled."
+            : "Standard contrast restored.";
+      ttsEngine.enqueue(msg, lang, { priority: "ACTION", interrupt: true, coalesceKey: "audio-ctrl" });
+      focusAndScrollToCnic(false);
+    },
+    [booth, focusAndScrollToCnic, ttsEngine],
+  );
+
   const handleToggleHighContrast = useCallback(() => {
     const next = booth.toggleHighContrast();
     playEarcon("tick");
@@ -741,6 +871,21 @@ export function GuidedPreVotingPage() {
     focusAndScrollToCnic(false);
   }, [focusAndScrollToCnic, sttEngine, ttsEngine]);
 
+  const handleToggleBargeInMode = useCallback(() => {
+    const next = booth.toggleBargeInMode();
+    const lang = languageRef.current;
+    const msg =
+      next === "headphone_full_duplex"
+        ? lang === "ur"
+          ? "ہیڈ فون موڈ فعال ہو گیا۔ آپ بول کر کسی بھی وقت آواز روک سکتے ہیں۔"
+          : "Headphone Barge-In mode enabled. Speaking immediately interrupts voice playback."
+        : lang === "ur"
+          ? "اسپیکر ایکو سیف موڈ فعال ہو گیا۔ آواز چلتے وقت مائیک خودکار رکے گا۔"
+          : "Speaker Echo-Safe mode enabled. Microphone pauses while voice speaks.";
+    ttsEngine.enqueue(msg, lang, { priority: "P2_ACTION", interrupt: true, coalesceKey: "barge-in-ctrl" });
+    focusAndScrollToCnic(false);
+  }, [booth, focusAndScrollToCnic, ttsEngine]);
+
   // Unified blind-first accessibility keyboard dispatcher (works everywhere including inside #voter-cnic-entry)
   const tryHandleAccessibilityShortcut = useCallback(
     (event: {
@@ -751,6 +896,11 @@ export function GuidedPreVotingPage() {
       altKey: boolean;
       preventDefault: () => void;
     }): boolean => {
+      if (event.altKey && !event.ctrlKey && !event.metaKey && event.code === "KeyB") {
+        event.preventDefault();
+        handleToggleBargeInMode();
+        return true;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey) return false;
       if (event.code === "Tab") {
         event.preventDefault();
@@ -821,6 +971,7 @@ export function GuidedPreVotingPage() {
       handleIncreaseTextScale,
       handleIncreaseVolume,
       handleRepeatNow,
+      handleToggleBargeInMode,
       handleToggleBrightness,
       handleToggleHighContrast,
       handleToggleLanguage,
@@ -958,7 +1109,148 @@ export function GuidedPreVotingPage() {
     ttsEngine,
   ]);
 
-  // Wire voice command interpretation via /api/v1/ai/interpret/ + universal voice accessibility controls
+  // Universal Always-Available Command Executor: works on EVERY screen AND inside the open Chat Drawer
+  // without closing the chat (except close chat / logout) and without polluting Q&A chat history.
+  const tryExecuteGlobalCommand = useCallback(
+    (rawText: string): boolean => {
+      const lower = rawText.trim().toLowerCase();
+      if (!lower) return false;
+
+      if (
+        /\b(close chat|close help|close assistant|exit chat|hide chat)\b/.test(lower) ||
+        lower.includes("مدد بند") ||
+        lower.includes("چیٹ بند")
+      ) {
+        setAssistantOpen(false);
+        return true;
+      }
+      if (
+        !assistantOpenRef.current &&
+        (/\b(open chat|open help|open assistant|show help)\b/.test(lower) ||
+          lower.includes("مدد کھول") ||
+          lower.includes("چیٹ کھول"))
+      ) {
+        setAssistantOpen(true);
+        return true;
+      }
+      if (
+        /\b(change language|switch language|toggle language)\b/.test(lower) ||
+        lower.includes("زبان تبدیل")
+      ) {
+        handleToggleLanguage();
+        return true;
+      }
+      if (
+        /^(english|switch to english|change to english|in english|speak english)$/.test(lower) ||
+        lower === "انگریزی" ||
+        lower.includes("انگریزی میں")
+      ) {
+        switchToLanguage("en");
+        return true;
+      }
+      if (
+        /^(urdu|switch to urdu|change to urdu|in urdu|speak urdu)$/.test(lower) ||
+        lower === "اردو" ||
+        lower.includes("اردو میں")
+      ) {
+        switchToLanguage("ur");
+        return true;
+      }
+      if (/\b(mute|unmute|silence)\b/.test(lower) || lower.includes("میوٹ") || lower.includes("خاموش")) {
+        handleToggleMute();
+        return true;
+      }
+      if (/\b(volume up|louder|increase volume)\b/.test(lower) || lower.includes("آواز تیز") || lower.includes("والیوم زیادہ")) {
+        handleIncreaseVolume();
+        return true;
+      }
+      if (/\b(volume down|quieter|decrease volume|lower volume)\b/.test(lower) || lower.includes("آواز کم") || lower.includes("والیوم کم")) {
+        handleDecreaseVolume();
+        return true;
+      }
+      if (/\b(change speed|speed up|slow down|faster|slower)\b/.test(lower) || lower === "speed" || lower.includes("رفتار")) {
+        handleCycleTtsRate();
+        return true;
+      }
+      if (/\b(zoom in|bigger text|larger text|increase text)\b/.test(lower) || lower.includes("زوم ان") || lower.includes("تحریر بڑی")) {
+        handleIncreaseTextScale();
+        return true;
+      }
+      if (/\b(zoom out|smaller text|decrease text)\b/.test(lower) || lower.includes("زوم آؤٹ") || lower.includes("تحریر چھوٹی")) {
+        handleDecreaseTextScale();
+        return true;
+      }
+      if (
+        /\b(low contrast|normal contrast|standard contrast|default contrast|light mode|light theme|contrast off|turn off high contrast|disable high contrast)\b/.test(
+          lower,
+        ) ||
+        lower.includes("کم کنٹراسٹ") ||
+        lower.includes("عام کنٹراسٹ") ||
+        lower.includes("کنٹراسٹ بند")
+      ) {
+        setExplicitHighContrast(false);
+        return true;
+      }
+      if (
+        /\b(enable high contrast|turn on high contrast|high contrast on|dark mode|dark theme)\b/.test(lower) ||
+        lower.includes("ہائی کنٹراسٹ آن")
+      ) {
+        setExplicitHighContrast(true);
+        return true;
+      }
+      if (
+        /\b(high contrast|change theme|switch theme|toggle theme|toggle contrast|contrast)\b/.test(lower) ||
+        lower.includes("ہائی کنٹراسٹ") ||
+        lower.includes("تھیم تبدیل")
+      ) {
+        handleToggleHighContrast();
+        return true;
+      }
+      if (
+        /\b(change brightness|toggle brightness|dim screen|normal brightness|brightness|brighter|darker)\b/.test(
+          lower,
+        ) ||
+        lower.includes("روشنی")
+      ) {
+        handleToggleBrightness();
+        return true;
+      }
+      if (
+        /\b(speaker mode|echo safe|headphone mode|barge in)\b/.test(lower) ||
+        lower.includes("اسپیکر موڈ") ||
+        lower.includes("ہیڈ فون موڈ")
+      ) {
+        handleToggleBargeInMode();
+        return true;
+      }
+      if (
+        boothSessionRef.current &&
+        (/\b(logout|log out|sign out|exit booth)\b/.test(lower) || lower.includes("لاگ آؤٹ"))
+      ) {
+        setAssistantOpen(false);
+        void handleBoothLogout();
+        return true;
+      }
+      return false;
+    },
+    [
+      handleBoothLogout,
+      handleCycleTtsRate,
+      handleDecreaseTextScale,
+      handleDecreaseVolume,
+      handleIncreaseTextScale,
+      handleIncreaseVolume,
+      handleToggleBargeInMode,
+      handleToggleBrightness,
+      handleToggleHighContrast,
+      handleToggleLanguage,
+      handleToggleMute,
+      setExplicitHighContrast,
+      switchToLanguage,
+    ],
+  );
+
+  // Wire voice command interpretation via /api/v1/ai/route/ + universal always-available command executor
   useEffect(() => {
     sttEngine.setCallbacks({
       onWakeWord: () => {
@@ -968,42 +1260,56 @@ export function GuidedPreVotingPage() {
         const lang = languageRef.current;
         const lower = transcript.trim().toLowerCase();
 
-        // Universal blind-first voice accessibility commands (work from any screen when chat is closed)
-        if (!assistantOpenRef.current) {
-          if (/\b(mute|unmute|silence)\b/.test(lower) || lower.includes("میوٹ") || lower.includes("خاموش")) {
-            handleToggleMute();
+        // 1. Universal Global Command Executor — works EVERYWHERE (chat open OR closed, any screen)
+        if (tryExecuteGlobalCommand(transcript)) {
+          return;
+        }
+
+        // 2. Instant <1ms local spoken CNIC digit capture & core login commands when chat is closed
+        if (!assistantOpenRef.current && !boothSessionRef.current && phaseRef.current === "cnic") {
+          const spokenDigits = extractSpokenCnicDigits(transcript);
+          if (spokenDigits) {
+            const current = cnicDigitsRef.current;
+            if (current.length >= 13 && spokenDigits.length < 13) {
+              playEarcon("error");
+              ttsEngine.enqueue(buildCnicMaxLengthScript(lang), lang, {
+                priority: "ACTION",
+                interrupt: true,
+                coalesceKey: "digit",
+              });
+              return;
+            }
+            const merged =
+              spokenDigits.length === 13 ? spokenDigits : `${current}${spokenDigits}`.slice(0, 13);
+            playEarcon("tick");
+            applyCnicDigitsUpdate(merged);
+            focusAndScrollToCnic(false);
             return;
           }
-          if (/\b(volume up|louder|increase volume)\b/.test(lower) || lower.includes("آواز تیز") || lower.includes("والیوم زیادہ")) {
-            handleIncreaseVolume();
+          if (
+            /\b(backspace|delete last|remove last|erase last)\b/.test(lower) ||
+            lower === "delete" ||
+            lower.includes("آخری ہندسہ")
+          ) {
+            if (cnicDigitsRef.current.length > 0) {
+              applyCnicDigitsUpdate(cnicDigitsRef.current.slice(0, -1));
+            }
             return;
           }
-          if (/\b(volume down|quieter|decrease volume|lower volume)\b/.test(lower) || lower.includes("آواز کم") || lower.includes("والیوم کم")) {
-            handleDecreaseVolume();
+          if (/\b(clear all|clear cnic|clear|cancel|reset)\b/.test(lower) || lower.includes("صاف") || lower.includes("منسوخ")) {
+            handleCancelOrClear();
             return;
           }
-          if (/\b(speed|faster|slower|change speed)\b/.test(lower) || lower.includes("رفتار")) {
-            handleCycleTtsRate();
+          if (/\b(repeat|again)\b/.test(lower) || lower.includes("دوبارہ")) {
+            handleRepeatNow();
             return;
           }
-          if (/\b(zoom in|bigger text|larger text)\b/.test(lower) || lower.includes("زوم ان") || lower.includes("تحریر بڑی")) {
-            handleIncreaseTextScale();
-            return;
-          }
-          if (/\b(zoom out|smaller text)\b/.test(lower) || lower.includes("زوم آؤٹ") || lower.includes("تحریر چھوٹی")) {
-            handleDecreaseTextScale();
-            return;
-          }
-          if (/\b(high contrast|contrast)\b/.test(lower) || lower.includes("ہائی کنٹراسٹ")) {
-            handleToggleHighContrast();
-            return;
-          }
-          if (/\b(brightness|dim screen|brighter)\b/.test(lower) || lower.includes("روشنی")) {
-            handleToggleBrightness();
-            return;
-          }
-          if (boothSessionRef.current && (/\b(logout|log out|sign out|exit booth)\b/.test(lower) || lower.includes("لاگ آؤٹ"))) {
-            void handleBoothLogout();
+          if (
+            /^(confirm|submit|continue|verify|yes|proceed|ok)$/.test(lower) ||
+            lower === "ہاں" ||
+            lower === "تصدیق"
+          ) {
+            void handleVerifyCnicAndFingerprint();
             return;
           }
         }
@@ -1019,45 +1325,118 @@ export function GuidedPreVotingPage() {
               await votingBoothRef.current.handleVoiceUtterance(transcript);
               return;
             }
-            const res = await interpretVoiceUtterance({
-              utterance: transcript,
-              screen: "PRE_VOTING_LOGIN",
-              language: lang,
-            });
-            const spoken = lang === "ur" ? res.spoken_feedback_ur : res.spoken_feedback_en;
-            const payloadDigits =
-              typeof res.payload?.cnic === "string"
-                ? res.payload.cnic
-                : typeof res.payload?.digits === "string"
-                  ? res.payload.digits
-                  : null;
-            if (payloadDigits && payloadDigits.replace(/\D/g, "").length > 0) {
-              const merged = `${cnicDigitsRef.current}${payloadDigits.replace(/\D/g, "")}`.slice(0, 13);
-              setCnicDigits(merged);
-              playEarcon("tick");
+            const res = await Promise.race([
+              routeVoiceUtterance({
+                utterance: transcript,
+                screen: "PRE_VOTING_LOGIN",
+                language: lang,
+                screen_state: {
+                  digits_entered: cnicDigitsRef.current.length,
+                  phase: phaseRef.current,
+                },
+              }),
+              new Promise<never>((_, reject) =>
+                window.setTimeout(() => reject(new Error("AI_ROUTE_TIMEOUT")), 8500),
+              ),
+            ]);
+            const spoken = lang === "ur" ? res.reply_ur || res.reply : res.reply_en || res.reply;
+
+            if (res.mode === "ACTION") {
+              const payloadDigits =
+                typeof res.payload?.cnic === "string"
+                  ? res.payload.cnic
+                  : typeof res.payload?.digits === "string"
+                    ? res.payload.digits
+                    : null;
+              if (payloadDigits && payloadDigits.replace(/\D/g, "").length > 0) {
+                const cleaned = payloadDigits.replace(/\D/g, "").slice(0, 13);
+                const merged =
+                  cleaned.length === 13 ? cleaned : `${cnicDigitsRef.current}${cleaned}`.slice(0, 13);
+                playEarcon("tick");
+                applyCnicDigitsUpdate(merged);
+                return;
+              }
+              switch (res.action) {
+                case "DELETE_LAST_DIGIT":
+                  if (cnicDigitsRef.current.length > 0) {
+                    applyCnicDigitsUpdate(cnicDigitsRef.current.slice(0, -1));
+                  } else if (spoken) {
+                    ttsEngine.enqueue(spoken, lang, { priority: "P2_ACTION", interrupt: true, coalesceKey: "stt-reply" });
+                  }
+                  return;
+                case "REPEAT":
+                  handleRepeatNow();
+                  return;
+                case "OPEN_HELP":
+                case "HELP":
+                case "OPEN_ASSISTANT":
+                case "OPEN_CHATBOT":
+                  setAssistantOpen(true);
+                  break;
+                case "CLOSE_CHATBOT":
+                  setAssistantOpen(false);
+                  break;
+                case "BACK":
+                case "CANCEL":
+                case "CLEAR":
+                case "CANCEL_CLEAR":
+                  handleCancelOrClear();
+                  return;
+                case "CONFIRM":
+                case "APPROVE":
+                  void handleVerifyCnicAndFingerprint();
+                  return;
+                case "SWITCH_LANGUAGE":
+                case "TOGGLE_LANGUAGE":
+                  handleToggleLanguage();
+                  return;
+                case "TOGGLE_MUTE":
+                  handleToggleMute();
+                  return;
+                case "SPEED_UP":
+                case "SPEED_DOWN":
+                  handleCycleTtsRate();
+                  return;
+                case "VOLUME_UP":
+                  handleIncreaseVolume();
+                  return;
+                case "VOLUME_DOWN":
+                  handleDecreaseVolume();
+                  return;
+                case "TOGGLE_CONTRAST":
+                  handleToggleHighContrast();
+                  return;
+                case "TOGGLE_BRIGHTNESS":
+                  handleToggleBrightness();
+                  return;
+                case "ZOOM_IN":
+                  handleIncreaseTextScale();
+                  return;
+                case "ZOOM_OUT":
+                  handleDecreaseTextScale();
+                  return;
+                case "TOGGLE_BARGE_IN":
+                  handleToggleBargeInMode();
+                  return;
+                default:
+                  break;
+              }
               if (spoken) {
-                ttsEngine.enqueue(spoken, lang, { priority: "ACTION", interrupt: true, coalesceKey: "stt-reply" });
+                ttsEngine.enqueue(spoken, lang, { priority: "P2_ACTION", interrupt: true, coalesceKey: "stt-reply" });
               }
               return;
             }
-            if (res.action === "REPEAT") {
-              handleRepeatNow();
-              return;
-            }
-            if (res.action === "OPEN_HELP" || res.action === "HELP" || res.action === "OPEN_ASSISTANT" || res.action === "OPEN_CHATBOT") {
-              setAssistantOpen(true);
-            } else if (res.action === "BACK" || res.action === "CANCEL" || res.action === "CLEAR" || res.action === "CANCEL_CLEAR") {
-              handleCancelOrClear();
-              return;
-            } else if (res.action === "CONFIRM" || res.action === "APPROVE") {
-              void handleVerifyCnicAndFingerprint();
-              return;
-            } else if (res.action === "SWITCH_LANGUAGE" || res.action === "TOGGLE_LANGUAGE") {
-              handleToggleLanguage();
-              return;
-            }
+
+            // Silent Background Assistant Answer (EVOT-88): speak immediately + archive in drawer without popping open
             if (spoken) {
-              ttsEngine.enqueue(spoken, lang, { priority: "ACTION", interrupt: true, coalesceKey: "stt-reply" });
+              playEarcon(res.refused_partisan ? "error" : "confirm");
+              assistantSheetRef.current?.recordBackgroundExchange(transcript, spoken, res.refused_partisan);
+              ttsEngine.enqueue(spoken, lang, {
+                priority: "P2_ACTION",
+                persistence: "REQUEUE_ON_PREEMPT",
+                interrupt: true,
+                coalesceKey: "stt-answer",
+              });
             }
           } catch {
             // Silently ignore transient STT interpretation failures so typing stays uninterrupted
@@ -1068,6 +1447,7 @@ export function GuidedPreVotingPage() {
       },
     });
   }, [
+    applyCnicDigitsUpdate,
     handleBoothLogout,
     handleCancelOrClear,
     handleCycleTtsRate,
@@ -1076,12 +1456,16 @@ export function GuidedPreVotingPage() {
     handleIncreaseTextScale,
     handleIncreaseVolume,
     handleRepeatNow,
+    handleToggleBargeInMode,
     handleToggleBrightness,
     handleToggleHighContrast,
     handleToggleLanguage,
     handleToggleMute,
     handleVerifyCnicAndFingerprint,
+    setExplicitHighContrast,
     sttEngine,
+    switchToLanguage,
+    tryExecuteGlobalCommand,
     ttsEngine,
   ]);
 
@@ -1095,7 +1479,7 @@ export function GuidedPreVotingPage() {
       data-brightness={booth.brightness === "dim" ? "dim" : undefined}
       data-scale={String(booth.textScale)}
       data-reduced-motion={booth.reducedMotion ? "true" : undefined}
-      className="ds-root ds-scaled flex min-h-screen flex-col bg-canvas text-ink"
+      className="ds-root ds-scaled flex min-h-screen flex-col overflow-x-hidden bg-canvas text-ink"
     >
       <BoothHeader
         titleUr={guidance?.has_open_election ? guidance.election_title_ur || "قومی ای ووٹنگ سسٹم" : "قومی ای ووٹنگ سسٹم"}
@@ -1119,6 +1503,8 @@ export function GuidedPreVotingPage() {
         onDecreaseVolume={handleDecreaseVolume}
         sttStatus={sttSnap.status}
         onToggleMic={handleToggleMic}
+        bargeInMode={booth.bargeInMode}
+        onToggleBargeInMode={handleToggleBargeInMode}
         onLogout={boothSession ? () => void handleBoothLogout() : undefined}
         loggingOut={loggingOut}
       />
@@ -1137,8 +1523,12 @@ export function GuidedPreVotingPage() {
               ttsEngine={ttsEngine}
               remainingSeconds={remainingSeconds}
               assistantOpen={assistantOpen}
+              justVerified={justVerifiedLogin}
               onScreenChange={setActiveAiScreen}
               onOpenAssistant={() => setAssistantOpen(true)}
+              onRecordAssistantExchange={(u, a, refused) =>
+                assistantSheetRef.current?.recordBackgroundExchange(u, a, refused)
+              }
               onToggleLanguage={handleToggleLanguage}
               onLogout={handleBoothLogout}
               loggingOut={loggingOut}
@@ -1403,10 +1793,142 @@ export function GuidedPreVotingPage() {
         }}
         language={language}
         screen={boothSession ? activeAiScreen : "PRE_VOTING_LOGIN"}
+        screenState={
+          boothSession
+            ? {
+                logged_in: true,
+                active_screen: activeAiScreen,
+                election_title: guidance?.election_title ?? "",
+                session_remaining_seconds: remainingSeconds,
+              }
+            : {
+                logged_in: false,
+                cnic_digits_entered: cnicDigits.length,
+                cnic_digits_remaining: Math.max(0, 13 - cnicDigits.length),
+                election_open: Boolean(guidance?.has_open_election),
+                election_title: guidance?.election_title ?? "",
+              }
+        }
         sttStatus={sttSnap.status}
         onToggleMic={handleToggleMic}
+        onTryGlobalCommand={tryExecuteGlobalCommand}
         onSpeakReply={(reply, lang) => {
-          ttsEngine.enqueue(reply, lang, { priority: "CRITICAL", interrupt: true });
+          ttsEngine.enqueue(reply, lang, { priority: "P0_CRITICAL", interrupt: true });
+        }}
+        onExecuteAction={(action, payload, spokenReply) => {
+          const lang = languageRef.current;
+          if (action === "CLOSE_CHATBOT") {
+            setAssistantOpen(false);
+            if (spokenReply) {
+              ttsEngine.enqueue(spokenReply, lang, { priority: "P2_ACTION", interrupt: true });
+            }
+            return;
+          }
+          if (action === "SWITCH_LANGUAGE") {
+            const target = payload.target_language;
+            if (target === "en" || target === "ur") {
+              switchToLanguage(target);
+            } else {
+              handleToggleLanguage();
+            }
+            return;
+          }
+          if (action === "TOGGLE_MUTE") {
+            handleToggleMute();
+            return;
+          }
+          if (action === "SPEED_UP" || action === "SPEED_DOWN") {
+            handleCycleTtsRate();
+            return;
+          }
+          if (action === "VOLUME_UP") {
+            handleIncreaseVolume();
+            return;
+          }
+          if (action === "VOLUME_DOWN") {
+            handleDecreaseVolume();
+            return;
+          }
+          if (action === "TOGGLE_CONTRAST") {
+            handleToggleHighContrast();
+            return;
+          }
+          if (action === "TOGGLE_BRIGHTNESS") {
+            handleToggleBrightness();
+            return;
+          }
+          if (action === "ZOOM_IN") {
+            handleIncreaseTextScale();
+            return;
+          }
+          if (action === "ZOOM_OUT") {
+            handleDecreaseTextScale();
+            return;
+          }
+          if (action === "TOGGLE_BARGE_IN") {
+            handleToggleBargeInMode();
+            return;
+          }
+          if (action === "SIGN_OUT" && boothSessionRef.current) {
+            setAssistantOpen(false);
+            void handleBoothLogout();
+            return;
+          }
+          if (action === "REPEAT") {
+            setAssistantOpen(false);
+            handleRepeatNow();
+            return;
+          }
+          if (!boothSessionRef.current) {
+            if (action === "DELETE_LAST_DIGIT") {
+              if (cnicDigitsRef.current.length > 0) {
+                applyCnicDigitsUpdate(cnicDigitsRef.current.slice(0, -1));
+              } else if (spokenReply) {
+                ttsEngine.enqueue(spokenReply, lang, { priority: "P2_ACTION", interrupt: true });
+              }
+              return;
+            }
+            if (action === "CANCEL_CLEAR" || action === "BACK") {
+              handleCancelOrClear();
+              return;
+            }
+            if (action === "ENTER_CNIC") {
+              const rawDigits =
+                typeof payload.digits === "string"
+                  ? payload.digits
+                  : typeof payload.cnic === "string"
+                    ? payload.cnic
+                    : "";
+              const cleaned = rawDigits.replace(/\D/g, "").slice(0, 13);
+              if (cleaned) {
+                const merged =
+                  cleaned.length === 13 ? cleaned : `${cnicDigitsRef.current}${cleaned}`.slice(0, 13);
+                cnicDigitsRef.current = merged;
+                setCnicDigits(merged);
+                playEarcon("tick");
+                if (spokenReply) {
+                  ttsEngine.enqueue(spokenReply, lang, { priority: "P2_ACTION", interrupt: true });
+                }
+              }
+              return;
+            }
+            if (action === "CONFIRM") {
+              setAssistantOpen(false);
+              void handleVerifyCnicAndFingerprint();
+              return;
+            }
+          } else if (votingBoothRef.current) {
+            setAssistantOpen(false);
+            void votingBoothRef.current.handleVoiceUtterance(
+              action === "SELECT_OPTION" && payload.option_number
+                ? String(payload.option_number)
+                : action.toLowerCase(),
+            );
+            return;
+          }
+          if (spokenReply) {
+            ttsEngine.enqueue(spokenReply, lang, { priority: "P2_ACTION", interrupt: true });
+          }
         }}
       />
     </div>

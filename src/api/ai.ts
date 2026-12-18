@@ -15,9 +15,44 @@ export type AiScreenName =
 export interface AiHealthResponse {
   status: string;
   brain_provider: string;
+  llm_provider: string;
+  llm_fallback_provider: string;
+  stt_provider: string;
+  stt_enabled: boolean;
   fast_path_enabled: boolean;
   ballot_transcript_logging: boolean;
   supported_languages: string[];
+}
+
+export interface AiUnifiedRouteRequest {
+  utterance: string;
+  screen: AiScreenName;
+  language: TtsLanguage;
+  option_count?: number;
+  source?: "voice_command" | "chat_drawer";
+  screen_state?: Record<string, unknown>;
+  history?: AiConversationTurn[];
+}
+
+export interface AiUnifiedRouteResponse {
+  mode: "ACTION" | "ANSWER" | "CLARIFY";
+  action: string | null;
+  payload: Record<string, unknown>;
+  reply: string;
+  reply_en: string;
+  reply_ur: string;
+  confidence: number;
+  layer: string;
+  topic_id: string;
+  refused_partisan: boolean;
+  grounded: boolean;
+  language: TtsLanguage;
+}
+
+export interface AiSttTranscribeResponse {
+  transcript: string;
+  language: TtsLanguage;
+  provider: string;
 }
 
 export interface AiInterpretRequest {
@@ -108,4 +143,36 @@ export function askScopedAssistant(body: AiAssistantRequest): Promise<AiAssistan
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+export function routeVoiceUtterance(body: AiUnifiedRouteRequest): Promise<AiUnifiedRouteResponse> {
+  return aiRequest<AiUnifiedRouteResponse>("/ai/route/", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function transcribeVoiceClip(
+  audioBlob: Blob,
+  language: TtsLanguage,
+): Promise<AiSttTranscribeResponse> {
+  const form = new FormData();
+  form.append("audio", audioBlob, "utterance.webm");
+  form.append("language", language);
+  const response = await fetch(`${API_BASE}/ai/stt/`, {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    body: form,
+  });
+  const text = await response.text();
+  const payload = text ? (JSON.parse(text) as unknown) : null;
+  if (!response.ok) {
+    throw new ApiError({
+      status: response.status,
+      code: `HTTP_${response.status}`,
+      message: response.statusText,
+      accessibleMessage: "Voice transcription unavailable.",
+    });
+  }
+  return payload as AiSttTranscribeResponse;
 }

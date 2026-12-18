@@ -21,6 +21,7 @@ import {
   type PollingStationRecord,
   type PollingStationSerialRangeRecord,
 } from "@/api/electoral";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
 import { KpiStatCard } from "@/components/admin/KpiStatCard";
 import { ErrorBanner } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -37,6 +38,11 @@ import {
 } from "@/lib/validators";
 
 type PollingTab = "stations" | "election_stations" | "serial_ranges";
+
+type InspectPollingEntity =
+  | { kind: "station"; record: PollingStationRecord }
+  | { kind: "election_station"; record: ElectionPollingStationRecord }
+  | { kind: "serial_range"; record: PollingStationSerialRangeRecord };
 
 export function AdminPollingPage() {
   const { isElectionManagerOrAbove } = useAdminAuth();
@@ -63,7 +69,11 @@ export function AdminPollingPage() {
   const [city, setCity] = useState("Lahore");
   const [address, setAddress] = useState("");
   const [accessible, setAccessible] = useState(true);
+  const [drawerError, setDrawerError] = useState<unknown>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Row-click Detail Inspector (F2-88)
+  const [inspectItem, setInspectItem] = useState<InspectPollingEntity | null>(null);
 
   const loadMeta = useCallback(async () => {
     try {
@@ -108,12 +118,12 @@ export function AdminPollingPage() {
 
   async function handleCreateStation(event: FormEvent) {
     event.preventDefault();
+    setDrawerError(null);
     if (code.length < 3 || name.trim().length < 2 || city.trim().length < 2) {
-      toast.error("Provide a valid polling station code, name, and city.");
+      setDrawerError(new Error("Provide a valid polling station code (3+ chars), name, and city."));
       return;
     }
     setSubmitting(true);
-    setError(null);
     try {
       const created = await createPollingStation({
         code,
@@ -130,9 +140,10 @@ export function AdminPollingPage() {
       setName("");
       setNameUr("");
       setAddress("");
+      setDrawerError(null);
       await loadActiveTab();
     } catch (err) {
-      setError(err);
+      setDrawerError(err);
     } finally {
       setSubmitting(false);
     }
@@ -296,7 +307,11 @@ export function AdminPollingPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {stations.results.map((st) => (
-                      <tr key={st.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={st.id}
+                        onClick={() => setInspectItem({ kind: "station", record: st })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">{st.code}</td>
                         <td className="px-4 py-3">
                           <div className="font-medium text-ink">{st.name}</div>
@@ -331,7 +346,11 @@ export function AdminPollingPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {electionStations.results.map((es) => (
-                      <tr key={es.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={es.id}
+                        onClick={() => setInspectItem({ kind: "election_station", record: es })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">
                           {es.election_code}
                         </td>
@@ -363,7 +382,11 @@ export function AdminPollingPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {serialRanges.results.map((sr) => (
-                      <tr key={sr.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={sr.id}
+                        onClick={() => setInspectItem({ kind: "serial_range", record: sr })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">
                           {sr.election_code}
                         </td>
@@ -417,8 +440,16 @@ export function AdminPollingPage() {
       </Card>
 
       {/* New Polling Station Drawer */}
-      <Drawer open={showCreate} onOpenChange={setShowCreate} title="Register Polling Station">
-        <form onSubmit={(e) => void handleCreateStation(e)} className="space-y-4">
+      <Drawer
+        open={showCreate}
+        onOpenChange={(open) => {
+          setShowCreate(open);
+          if (!open) setDrawerError(null);
+        }}
+        title="Register Polling Station"
+      >
+        <form onSubmit={(e) => void handleCreateStation(e)} className="space-y-4" noValidate>
+          <ErrorBanner error={drawerError} />
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-1.5">
               <label htmlFor="ps-code" className="block text-xs font-medium text-ink-secondary">
@@ -536,6 +567,102 @@ export function AdminPollingPage() {
           </div>
         </form>
       </Drawer>
+
+      {/* Row-Click Side Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectItem)}
+        onOpenChange={(open) => !open && setInspectItem(null)}
+        title={
+          inspectItem?.kind === "station"
+            ? `${inspectItem.record.code} — ${inspectItem.record.name}`
+            : inspectItem?.kind === "election_station"
+              ? `${inspectItem.record.election_code} · ${inspectItem.record.polling_station_code}`
+              : inspectItem?.kind === "serial_range"
+                ? `${inspectItem.record.block_code_value} (#${inspectItem.record.serial_start}–#${inspectItem.record.serial_end})`
+                : "Details"
+        }
+        description={
+          inspectItem?.kind === "station"
+            ? "Polling venue metadata and accessibility profile."
+            : inspectItem?.kind === "election_station"
+              ? "Per-election polling booth allocation."
+              : "Non-overlapping voter serial range allocation."
+        }
+        badges={
+          inspectItem?.kind === "station" ? (
+            <>
+              <Badge tone={inspectItem.record.is_accessible_venue ? "emerald" : "amber"}>
+                {inspectItem.record.is_accessible_venue ? "Accessible Venue" : "Standard Venue"}
+              </Badge>
+              <Badge tone={inspectItem.record.is_active ? "emerald" : "neutral"}>
+                {inspectItem.record.is_active ? "Active" : "Inactive"}
+              </Badge>
+            </>
+          ) : inspectItem?.kind === "election_station" ? (
+            <Badge tone={inspectItem.record.is_active ? "emerald" : "neutral"}>
+              {inspectItem.record.is_active ? "Active" : "Inactive"}
+            </Badge>
+          ) : inspectItem?.kind === "serial_range" ? (
+            <Badge tone={inspectItem.record.assembly_type === "NATIONAL" ? "brand" : "teal"}>
+              {inspectItem.record.constituency_code} ({inspectItem.record.assembly_type})
+            </Badge>
+          ) : null
+        }
+        sections={
+          inspectItem?.kind === "station"
+            ? [
+                {
+                  title: "Polling Venue Profile",
+                  fields: [
+                    { label: "Station Code", value: inspectItem.record.code, copyValue: inspectItem.record.code, tabular: true },
+                    { label: "Province", value: inspectItem.record.province },
+                    { label: "Venue Name (English)", value: inspectItem.record.name, fullWidth: true },
+                    { label: "Venue Name (Urdu)", value: inspectItem.record.name_ur || "—", rtl: true, fullWidth: true },
+                    { label: "City", value: inspectItem.record.city },
+                    { label: "Accessible Venue", value: inspectItem.record.is_accessible_venue ? "Yes" : "No" },
+                    { label: "Address", value: inspectItem.record.address || "—", fullWidth: true },
+                    { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true, fullWidth: true },
+                  ],
+                },
+                {
+                  title: "Audit Attribution",
+                  fields: [
+                    { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                  ],
+                },
+              ]
+            : inspectItem?.kind === "election_station"
+              ? [
+                  {
+                    title: "Election Polling Station Allocation",
+                    fields: [
+                      { label: "Election", value: inspectItem.record.election_code, tabular: true },
+                      { label: "Station Code", value: inspectItem.record.polling_station_code, tabular: true },
+                      { label: "Station Name", value: inspectItem.record.polling_station_name, fullWidth: true },
+                      { label: "Booth Count", value: inspectItem.record.booth_count, tabular: true },
+                      { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true },
+                    ],
+                  },
+                ]
+              : inspectItem?.kind === "serial_range"
+                ? [
+                    {
+                      title: "Serial Range Scope",
+                      fields: [
+                        { label: "Election", value: inspectItem.record.election_code, tabular: true },
+                        { label: "Block Code", value: inspectItem.record.block_code_value, tabular: true },
+                        { label: "Polling Station", value: inspectItem.record.polling_station_code, tabular: true },
+                        { label: "Constituency", value: `${inspectItem.record.constituency_code} (${inspectItem.record.assembly_type})` },
+                        { label: "Serial Start", value: `#${inspectItem.record.serial_start}`, tabular: true },
+                        { label: "Serial End", value: `#${inspectItem.record.serial_end}`, tabular: true },
+                        { label: "Capacity", value: `${inspectItem.record.capacity} voters`, tabular: true },
+                        { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true },
+                      ],
+                    },
+                  ]
+                : []
+        }
+      />
     </div>
   );
 }

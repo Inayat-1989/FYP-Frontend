@@ -32,6 +32,7 @@ export function Drawer({
 }: DrawerProps) {
   const widthClass = size === "lg" ? "max-w-xl" : "max-w-md";
   const initialX = side === "right" ? "100%" : "-100%";
+  const isRtl = dir === "rtl";
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -64,11 +65,23 @@ export function Drawer({
               >
                 <div className="flex items-start justify-between gap-4 border-b border-hairline px-5 py-4">
                   <div className="min-w-0">
-                    <DialogPrimitive.Title className="font-display text-base font-bold tracking-tight text-ink">
+                    <DialogPrimitive.Title
+                      className={cn(
+                        "text-ink",
+                        isRtl
+                          ? "font-urdu-text text-lg leading-relaxed"
+                          : "font-display text-base font-bold tracking-tight",
+                      )}
+                    >
                       {title}
                     </DialogPrimitive.Title>
                     {description ? (
-                      <DialogPrimitive.Description className="mt-1 text-xs text-ink-secondary">
+                      <DialogPrimitive.Description
+                        className={cn(
+                          "mt-1 text-ink-secondary",
+                          isRtl ? "font-urdu-text text-sm leading-loose" : "text-xs",
+                        )}
+                      >
                         {description}
                       </DialogPrimitive.Description>
                     ) : null}

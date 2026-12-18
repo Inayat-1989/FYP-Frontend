@@ -22,10 +22,13 @@ import {
   type ElectionRecord,
   type ElectionStatus,
 } from "@/api/elections";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
+import { isPendingApprovalResponse } from "@/api/governance";
 import { ElectionStatusBadge, ErrorBanner } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Drawer } from "@/components/ui/Drawer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAdminAuth } from "@/context/AdminAuthContext";
@@ -62,8 +65,19 @@ export function AdminElectionsPage() {
   const [newTitleUr, setNewTitleUr] = useState("");
   const [newStart, setNewStart] = useState("");
   const [newEnd, setNewEnd] = useState("");
-  const [createValidationError, setCreateValidationError] = useState<string | null>(null);
+  const [createDrawerError, setCreateDrawerError] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
+
+  // Themed Confirm/Cancel Modal state for lifecycle transitions (F2-85)
+  const [pendingTransition, setPendingTransition] = useState<{
+    election: ElectionRecord;
+    targetStatus: ElectionStatus;
+  } | null>(null);
+  const [transitioning, setTransitioning] = useState(false);
+  const [transitionError, setTransitionError] = useState<unknown>(null);
+
+  // Row-click Side Detail Inspector state (F2-88)
+  const [inspectElection, setInspectElection] = useState<ElectionRecord | null>(null);
 
   const loadElections = useCallback(async () => {
     setLoading(true);
@@ -100,53 +114,66 @@ export function AdminElectionsPage() {
     }
   }
 
-  async function handleTransition(election: ElectionRecord, targetStatus: ElectionStatus) {
-    const confirmed = window.confirm(
-      `Confirm transitioning election "${election.code}" from ${election.status} to ${targetStatus}?`,
-    );
-    if (!confirmed) return;
-    setError(null);
+  function requestTransition(election: ElectionRecord, targetStatus: ElectionStatus) {
+    setTransitionError(null);
+    setPendingTransition({ election, targetStatus });
+  }
+
+  async function confirmTransition() {
+    if (!pendingTransition) return;
+    const { election, targetStatus } = pendingTransition;
+    setTransitioning(true);
+    setTransitionError(null);
     try {
       const updated = await transitionElectionStatus(election.id, {
         target_status: targetStatus,
         reason: `Admin Portal transition to ${targetStatus}`,
       });
-      toast.success(`Election ${updated.code} is now ${updated.status}.`);
+      if (isPendingApprovalResponse(updated)) {
+        toast.success(updated.message);
+      } else {
+        toast.success(`Election ${updated.code} is now ${updated.status}.`);
+        if (inspectElection?.id === election.id) {
+          setInspectElection(updated);
+        }
+      }
+      setPendingTransition(null);
       await loadElections();
       if (selectedRecon?.election_id === election.id) {
         await handleInspectReconciliation(election.id);
       }
     } catch (err) {
-      setError(err);
+      setTransitionError(err);
+    } finally {
+      setTransitioning(false);
     }
   }
 
   async function handleCreateSubmit(event: FormEvent) {
     event.preventDefault();
-    setCreateValidationError(null);
+    setCreateDrawerError(null);
 
     const code = sanitizeElectionCode(newCode);
     if (code.length < 3) {
-      setCreateValidationError("Election Code must be 3–40 characters (letters, digits, hyphens, underscores).");
+      setCreateDrawerError(new Error("Election Code must be 3–40 characters (letters, digits, hyphens, underscores)."));
       return;
     }
     if (newTitle.trim().length < 3) {
-      setCreateValidationError("Title (English) must be at least 3 characters.");
+      setCreateDrawerError(new Error("Title (English) must be at least 3 characters."));
       return;
     }
     const startDate = new Date(newStart);
     const endDate = new Date(newEnd);
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-      setCreateValidationError("Please provide valid start and end timestamps.");
+      setCreateDrawerError(new Error("Please provide valid start and end timestamps."));
       return;
     }
     if (endDate <= startDate) {
-      setCreateValidationError("Scheduled End time must be strictly after Scheduled Start time.");
+      setCreateDrawerError(new Error("Scheduled End time must be strictly after Scheduled Start time."));
       return;
     }
 
     setCreating(true);
-    setError(null);
     try {
       const created = await createElection({
         code,
@@ -162,11 +189,11 @@ export function AdminElectionsPage() {
       setNewTitleUr("");
       setNewStart("");
       setNewEnd("");
-      setCreateValidationError(null);
+      setCreateDrawerError(null);
       toast.success(`Created DRAFT election ${created.code}.`);
       await loadElections();
     } catch (err) {
-      setError(err);
+      setCreateDrawerError(err);
     } finally {
       setCreating(false);
     }
@@ -284,7 +311,11 @@ export function AdminElectionsPage() {
                 </thead>
                 <tbody className="divide-y divide-hairline">
                   {data.results.map((item) => (
-                    <tr key={item.id} className="hover:bg-subtle/40">
+                    <tr
+                      key={item.id}
+                      onClick={() => setInspectElection(item)}
+                      className="cursor-pointer transition-colors hover:bg-subtle/60"
+                    >
                       <td className="px-4 py-3">
                         <div className="font-semibold text-ink tabular-nums">{item.code}</div>
                         <div className="text-ink-secondary">{item.title}</div>
@@ -307,7 +338,7 @@ export function AdminElectionsPage() {
                           {item.candidate_count} candidates · {item.polling_station_count} stations
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <Button
                             variant="secondary"
@@ -321,9 +352,13 @@ export function AdminElectionsPage() {
                             ? NEXT_TRANSITIONS[item.status].map((target) => (
                                 <Button
                                   key={target}
-                                  variant={target === "CANCELLED" ? "danger-outline" : "primary"}
+                                  variant={
+                                    target === "CANCELLED" || target === "SUSPENDED" || target === "CLOSED"
+                                      ? "danger-outline"
+                                      : "primary"
+                                  }
                                   size="sm"
-                                  onClick={() => void handleTransition(item, target)}
+                                  onClick={() => requestTransition(item, target)}
                                 >
                                   → {target}
                                 </Button>
@@ -425,17 +460,13 @@ export function AdminElectionsPage() {
         open={showCreate}
         onOpenChange={(open) => {
           setShowCreate(open);
-          if (!open) setCreateValidationError(null);
+          if (!open) setCreateDrawerError(null);
         }}
         title="Create Draft Election"
         description="Configure election code, title, and schedule window."
       >
         <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4" noValidate>
-          {createValidationError ? (
-            <div role="alert" className="rounded-[var(--radius-control)] border border-danger-border bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
-              {createValidationError}
-            </div>
-          ) : null}
+          <ErrorBanner error={createDrawerError} />
 
           <div className="space-y-1.5">
             <label htmlFor="elec-code" className="block text-xs font-medium text-ink-secondary">
@@ -450,7 +481,7 @@ export function AdminElectionsPage() {
               value={newCode}
               onChange={(e) => {
                 setNewCode(sanitizeElectionCode(e.target.value));
-                setCreateValidationError(null);
+                setCreateDrawerError(null);
               }}
               required
               className="ds-focus h-9 w-full rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs tabular-nums text-ink focus:border-brand"
@@ -470,7 +501,7 @@ export function AdminElectionsPage() {
               value={newTitle}
               onChange={(e) => {
                 setNewTitle(e.target.value.slice(0, 150));
-                setCreateValidationError(null);
+                setCreateDrawerError(null);
               }}
               required
               className="ds-focus h-9 w-full rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
@@ -503,7 +534,7 @@ export function AdminElectionsPage() {
                 value={newStart}
                 onChange={(e) => {
                   setNewStart(e.target.value);
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-2.5 text-xs text-ink focus:border-brand"
@@ -520,7 +551,7 @@ export function AdminElectionsPage() {
                 value={newEnd}
                 onChange={(e) => {
                   setNewEnd(e.target.value);
-                  setCreateValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-2.5 text-xs text-ink focus:border-brand"
@@ -544,6 +575,141 @@ export function AdminElectionsPage() {
           </div>
         </form>
       </Drawer>
+
+      {/* Themed Election Lifecycle Confirm Modal (F2-85) */}
+      <ConfirmDialog
+        open={Boolean(pendingTransition)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingTransition(null);
+            setTransitionError(null);
+          }
+        }}
+        title={
+          pendingTransition
+            ? `Transition ${pendingTransition.election.code} → ${pendingTransition.targetStatus}`
+            : "Confirm Election Transition"
+        }
+        description="Confirm this election lifecycle state transition."
+        details={
+          pendingTransition ? (
+            <span>
+              Transition election <strong>{pendingTransition.election.code}</strong> ({pendingTransition.election.title})
+              from <strong>{pendingTransition.election.status}</strong> to{" "}
+              <strong>{pendingTransition.targetStatus}</strong>?
+              {pendingTransition.targetStatus === "CLOSED"
+                ? " Closing voting ends active booth access and enables tallying."
+                : pendingTransition.targetStatus === "SUSPENDED"
+                  ? " Suspending immediately pauses active voting until re-opened."
+                  : pendingTransition.targetStatus === "CANCELLED"
+                    ? " Cancelled elections cannot be re-opened."
+                    : ""}
+            </span>
+          ) : null
+        }
+        confirmLabel={pendingTransition ? `Confirm ${pendingTransition.targetStatus}` : "Confirm"}
+        tone={
+          pendingTransition &&
+          (pendingTransition.targetStatus === "CANCELLED" ||
+            pendingTransition.targetStatus === "CLOSED" ||
+            pendingTransition.targetStatus === "SUSPENDED")
+            ? "danger"
+            : "brand"
+        }
+        loading={transitioning}
+        error={transitionError}
+        onConfirm={confirmTransition}
+      />
+
+      {/* Election Row Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectElection)}
+        onOpenChange={(open) => !open && setInspectElection(null)}
+        title={inspectElection ? `${inspectElection.code} — ${inspectElection.title}` : "Election Details"}
+        description="Complete election schedule, setup counts, and audit metadata."
+        badges={
+          inspectElection ? (
+            <>
+              <ElectionStatusBadge status={inspectElection.status} />
+              {inspectElection.is_configuration_frozen ? <Badge tone="neutral">Configuration Frozen</Badge> : null}
+            </>
+          ) : null
+        }
+        sections={
+          inspectElection
+            ? [
+                {
+                  title: "Identity & Localization",
+                  fields: [
+                    { label: "Election Code", value: inspectElection.code, copyValue: inspectElection.code, tabular: true },
+                    { label: "Record ID", value: inspectElection.id, copyValue: inspectElection.id, tabular: true },
+                    { label: "Title (English)", value: inspectElection.title, fullWidth: true },
+                    { label: "Title (Urdu)", value: inspectElection.title_ur || "—", rtl: true, fullWidth: true },
+                  ],
+                },
+                {
+                  title: "Schedule & Configuration",
+                  fields: [
+                    { label: "Timezone", value: inspectElection.timezone_name },
+                    { label: "Configuration Frozen", value: inspectElection.is_configuration_frozen ? "Yes" : "No" },
+                    { label: "Scheduled Start", value: formatInspectorDate(inspectElection.scheduled_start_at), tabular: true },
+                    { label: "Scheduled End", value: formatInspectorDate(inspectElection.scheduled_end_at), tabular: true },
+                  ],
+                },
+                {
+                  title: "Electoral Scope Counts",
+                  fields: [
+                    { label: "Constituencies", value: inspectElection.constituency_count, tabular: true },
+                    { label: "Block Mappings", value: inspectElection.block_mapping_count, tabular: true },
+                    { label: "Candidates", value: inspectElection.candidate_count, tabular: true },
+                    { label: "Polling Stations", value: inspectElection.polling_station_count, tabular: true },
+                  ],
+                },
+                {
+                  title: "Audit Attribution",
+                  fields: [
+                    { label: "Created At", value: formatInspectorDate(inspectElection.created_at), tabular: true },
+                    { label: "Updated At", value: formatInspectorDate(inspectElection.updated_at), tabular: true },
+                  ],
+                },
+              ]
+            : []
+        }
+        footer={
+          inspectElection ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Scale />}
+                onClick={() => {
+                  const id = inspectElection.id;
+                  setInspectElection(null);
+                  void handleInspectReconciliation(id);
+                }}
+              >
+                Check NA/PA
+              </Button>
+              {isElectionManagerOrAbove
+                ? NEXT_TRANSITIONS[inspectElection.status].map((target) => (
+                    <Button
+                      key={target}
+                      variant={
+                        target === "CANCELLED" || target === "SUSPENDED" || target === "CLOSED"
+                          ? "danger-outline"
+                          : "primary"
+                      }
+                      size="sm"
+                      onClick={() => requestTransition(inspectElection, target)}
+                    >
+                      → {target}
+                    </Button>
+                  ))
+                : null}
+            </div>
+          ) : null
+        }
+      />
     </div>
   );
 }

@@ -8,10 +8,12 @@ import {
   revokeSession,
   type AdminSessionInfo,
 } from "@/api/accounts";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
 import { ErrorBanner } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAdminAuth } from "@/context/AdminAuthContext";
 import { sanitizePinDigits } from "@/lib/validators";
@@ -27,6 +29,16 @@ export function AdminSecurityPage() {
   const [sessions, setSessions] = useState<AdminSessionInfo[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionError, setSessionError] = useState<unknown>(null);
+
+  // Themed Confirm Dialogs (F2-85) & Row Detail Inspector (F2-88)
+  const [confirmSessionAction, setConfirmSessionAction] = useState<
+    | { kind: "revoke_one"; session: AdminSessionInfo }
+    | { kind: "revoke_others" }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<unknown>(null);
+  const [inspectSession, setInspectSession] = useState<AdminSessionInfo | null>(null);
 
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
@@ -72,25 +84,27 @@ export function AdminSecurityPage() {
     }
   }
 
-  async function handleRevokeSession(sessionId: string) {
-    setSessionError(null);
+  async function executeConfirmedSessionAction() {
+    if (!confirmSessionAction) return;
+    setConfirmBusy(true);
+    setConfirmError(null);
     try {
-      const res = await revokeSession(sessionId);
-      toast.success(res.detail);
+      if (confirmSessionAction.kind === "revoke_one") {
+        const res = await revokeSession(confirmSessionAction.session.id);
+        toast.success(res.detail);
+        if (inspectSession?.id === confirmSessionAction.session.id) {
+          setInspectSession(null);
+        }
+      } else {
+        const res = await revokeAllOwnSessions(false);
+        toast.success(`${res.detail} (${res.revoked_sessions ?? 0} revoked)`);
+      }
+      setConfirmSessionAction(null);
       await loadSessions();
     } catch (err) {
-      setSessionError(err);
-    }
-  }
-
-  async function handleRevokeAllOthers() {
-    setSessionError(null);
-    try {
-      const res = await revokeAllOwnSessions(false);
-      toast.success(`${res.detail} (${res.revoked_sessions ?? 0} revoked)`);
-      await loadSessions();
-    } catch (err) {
-      setSessionError(err);
+      setConfirmError(err);
+    } finally {
+      setConfirmBusy(false);
     }
   }
 
@@ -199,7 +213,10 @@ export function AdminSecurityPage() {
                 variant="danger-outline"
                 size="sm"
                 leftIcon={<LogOut />}
-                onClick={() => void handleRevokeAllOthers()}
+                onClick={() => {
+                  setConfirmError(null);
+                  setConfirmSessionAction({ kind: "revoke_others" });
+                }}
               >
                 Sign Out Other Sessions
               </Button>
@@ -238,7 +255,11 @@ export function AdminSecurityPage() {
                   {sessions.map((item) => {
                     const isCurrent = currentSession?.id === item.id;
                     return (
-                      <tr key={item.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={item.id}
+                        onClick={() => setInspectSession(item)}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3 whitespace-nowrap">
                           {isCurrent ? (
                             <Badge tone="brand" dot>
@@ -262,12 +283,18 @@ export function AdminSecurityPage() {
                         <td className="px-4 py-3 whitespace-nowrap text-ink-muted tabular-nums">
                           {item.ip_address || "—"}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td
+                          className="px-4 py-3 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           {item.is_active_session && !isCurrent ? (
                             <Button
                               variant="danger-outline"
                               size="sm"
-                              onClick={() => void handleRevokeSession(item.id)}
+                              onClick={() => {
+                                setConfirmError(null);
+                                setConfirmSessionAction({ kind: "revoke_one", session: item });
+                              }}
                             >
                               Revoke
                             </Button>
@@ -284,6 +311,84 @@ export function AdminSecurityPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Themed Confirm Dialog: Revoke Sessions (F2-85) */}
+      <ConfirmDialog
+        open={Boolean(confirmSessionAction)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmSessionAction(null);
+            setConfirmError(null);
+          }
+        }}
+        title={
+          confirmSessionAction?.kind === "revoke_others"
+            ? "Sign Out All Other Sessions"
+            : "Revoke Administrative Session"
+        }
+        description={
+          confirmSessionAction?.kind === "revoke_others"
+            ? "Revokes all other active sessions on your account while keeping this browser signed in."
+            : "Immediately terminates the selected administrative session."
+        }
+        confirmLabel={confirmSessionAction?.kind === "revoke_others" ? "Sign Out Others" : "Revoke Session"}
+        tone="danger"
+        loading={confirmBusy}
+        error={confirmError}
+        onConfirm={executeConfirmedSessionAction}
+      />
+
+      {/* Row-Click Session Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectSession)}
+        onOpenChange={(open) => !open && setInspectSession(null)}
+        title="Administrative Session Details"
+        description="Server-tracked session timestamps, origin, and revocation metadata."
+        badges={
+          inspectSession ? (
+            currentSession?.id === inspectSession.id ? (
+              <Badge tone="brand" dot>
+                Current Session
+              </Badge>
+            ) : inspectSession.is_active_session ? (
+              <Badge tone="emerald">Active</Badge>
+            ) : (
+              <Badge tone="neutral">Revoked / Expired</Badge>
+            )
+          ) : null
+        }
+        sections={
+          inspectSession
+            ? [
+                {
+                  title: "Session Metadata",
+                  fields: [
+                    { label: "Session ID", value: inspectSession.id, copyValue: inspectSession.id, tabular: true, fullWidth: true },
+                    { label: "Issued At", value: formatInspectorDate(inspectSession.issued_at), tabular: true },
+                    { label: "Last Activity", value: formatInspectorDate(inspectSession.last_activity_at), tabular: true },
+                    { label: "Expires At", value: formatInspectorDate(inspectSession.expires_at), tabular: true },
+                    { label: "IP Address", value: inspectSession.ip_address || "—", tabular: true },
+                    { label: "Revocation Reason", value: inspectSession.revocation_reason || "None", fullWidth: true },
+                  ],
+                },
+              ]
+            : []
+        }
+        footer={
+          inspectSession && inspectSession.is_active_session && currentSession?.id !== inspectSession.id ? (
+            <Button
+              variant="danger-outline"
+              size="sm"
+              onClick={() => {
+                setConfirmError(null);
+                setConfirmSessionAction({ kind: "revoke_one", session: inspectSession });
+              }}
+            >
+              Revoke Session
+            </Button>
+          ) : undefined
+        }
+      />
     </div>
   );
 }

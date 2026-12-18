@@ -125,7 +125,55 @@ export function buildButtonClickScript(action: BoothButtonAction, lang: TtsLangu
   }
 }
 
-export function buildTypingIdleReminderScript(digitsEntered: number, lang: TtsLanguage): string | null {
+export function formatSpokenCnicDigits(rawDigits: string, lang: TtsLanguage): string {
+  const digits = rawDigits.replace(/\D/g, "").slice(0, 13);
+  if (!digits) return "";
+  const sep = lang === "ur" ? "، " : ", ";
+  const group1 = digits.slice(0, 5).split("").map((d) => getSpokenDigit(d, lang)).join(sep);
+  const group2 = digits.slice(5, 12).split("").map((d) => getSpokenDigit(d, lang)).join(sep);
+  const group3 = digits.slice(12, 13).split("").map((d) => getSpokenDigit(d, lang)).join(sep);
+  return [group1, group2, group3].filter(Boolean).join(" — ");
+}
+
+/**
+ * Stage 1 (One-Time Entry Welcome): Spoken once when entering the Login screen.
+ */
+export function buildLoginWelcomeOnceScript(
+  lang: TtsLanguage,
+  guidance: PreVotingGuidanceResponse | null,
+): string {
+  return buildLoginDefaultNarration(lang, guidance);
+}
+
+/**
+ * Stage 2 (Repeating State-Aware Login Guidance):
+ * - Empty: concise guidance asking the voter to enter/speak digits one by one and pause briefly.
+ * - Partial (1..12 digits): reads back the ENTIRE entered CNIC digit-by-digit + remaining count.
+ * - Complete (13 digits): reads back the full 13-digit CNIC and prompts to press Enter or say Confirm.
+ */
+export function buildLoginRepeatingGuidanceScript(rawDigits: string, lang: TtsLanguage): string {
+  const digits = rawDigits.replace(/\D/g, "").slice(0, 13);
+  if (digits.length === 0) {
+    return lang === "ur"
+      ? "براہ کرم اپنا تیرہ ہندسوں کا شناختی کارڈ نمبر ایک ایک ہندسہ کر کے درج کریں یا بولیں، اور ہر ہندسے کے بعد تھوڑا رکیں۔"
+      : "Please enter or speak your 13-digit CNIC one number at a time, and pause briefly between each digit.";
+  }
+  const spokenFull = formatSpokenCnicDigits(digits, lang);
+  if (digits.length >= 13) {
+    return lang === "ur"
+      ? `آپ کا مکمل شناختی کارڈ نمبر درج ہو چکا ہے: ${spokenFull}۔ تصدیق کے لیے انٹر بٹن دبائیں یا ہاں بولیں، اور مٹانے کے لیے اسکیپ دبائیں۔`
+      : `Your complete CNIC is entered: ${spokenFull}. Press Enter or say Confirm to verify, or press Escape to clear.`;
+  }
+  const remaining = 13 - digits.length;
+  return lang === "ur"
+    ? `آپ نے اب تک یہ شناختی کارڈ نمبر درج کیا ہے: ${spokenFull}۔ ${remaining} ہندسے باقی ہیں۔ براہ کرم اگلا ہندسہ درج کریں۔`
+    : `So far you have entered: ${spokenFull}. ${remaining} digit${remaining === 1 ? "" : "s"} remaining. Please enter the next digit.`;
+}
+
+export function buildTypingIdleReminderScript(digitsEntered: number, lang: TtsLanguage, rawDigits = ""): string | null {
+  if (rawDigits) {
+    return buildLoginRepeatingGuidanceScript(rawDigits, lang);
+  }
   if (digitsEntered === 13) {
     return lang === "ur"
       ? "آپ نے تیرہ ہندسے مکمل کر لیے ہیں۔ تصدیق کے لیے انٹر بٹن دبائیں۔"
@@ -138,6 +186,57 @@ export function buildTypingIdleReminderScript(digitsEntered: number, lang: TtsLa
       : `${digitsEntered} digits entered so far, ${remaining} digits remaining. Continue typing or press Escape to clear.`;
   }
   return null;
+}
+
+/**
+ * Stage 2 (Repeating Concise Guidance) for all 6 authenticated voter booth screens.
+ * Spoken repeatedly AFTER the one-time full screen welcome finishes.
+ */
+export function buildAuthenticatedRepeatingGuidanceScript(params: {
+  step: "DASHBOARD" | "NA_BALLOT" | "NA_CONFIRM" | "PA_BALLOT" | "PA_CONFIRM" | "FINAL_REVIEW" | "RECEIPT";
+  lang: TtsLanguage;
+  candidateCount?: number;
+  selectedCandidate?: BallotCandidateSpeechInput | null;
+  naDone?: boolean;
+  paDone?: boolean;
+}): string {
+  const { step, lang, candidateCount = 0, selectedCandidate, naDone, paDone } = params;
+  if (step === "DASHBOARD") {
+    if (naDone && paDone) {
+      return lang === "ur"
+        ? "آپ کے دونوں ووٹ محفوظ ہو چکے ہیں۔ باہر نکلنے کے لیے انٹر یا ایل دبائیں۔"
+        : "Both votes are recorded. Press Enter or L to sign out.";
+    }
+    return lang === "ur"
+      ? "ووٹنگ شروع کرنے کے لیے انٹر دبائیں یا ووٹ دیں بولیں۔ مدد کے لیے ایف ون دبائیں۔"
+      : "Press Enter or say Vote Now to begin voting. Press F1 anytime for help.";
+  }
+  if (step === "NA_BALLOT" || step === "PA_BALLOT") {
+    const labelUr = step === "NA_BALLOT" ? "قومی اسمبلی" : "صوبائی اسمبلی";
+    const labelEn = step === "NA_BALLOT" ? "National Assembly" : "Provincial Assembly";
+    if (selectedCandidate) {
+      const nameUr = selectedCandidate.fullNameUr || selectedCandidate.fullNameEn;
+      return lang === "ur"
+        ? `${labelUr} میں نمبر ${selectedCandidate.displayNumber}، ${nameUr} منتخب ہے۔ تصدیق کے لیے انٹر دبائیں یا دوسرا نمبر بولیں۔`
+        : `${labelEn} option ${selectedCandidate.displayNumber}, ${selectedCandidate.fullNameEn}, is selected. Press Enter to confirm or pick another number.`;
+    }
+    return lang === "ur"
+      ? `${labelUr} کے لیے 1 سے ${candidateCount} تک کوئی نمبر بولیں یا کی بورڈ پر دبائیں۔ فہرست دوبارہ سننے کے لیے آر دبائیں۔`
+      : `Speak or press a number from 1 to ${candidateCount} for ${labelEn}. Press R to hear the candidates again.`;
+  }
+  if (step === "NA_CONFIRM" || step === "PA_CONFIRM") {
+    return lang === "ur"
+      ? "اس انتخاب کی تصدیق کے لیے انٹر دبائیں یا ہاں بولیں، یا تبدیلی کے لیے اسکیپ دبائیں۔"
+      : "Press Enter or say Yes to confirm this choice, or press Escape to change.";
+  }
+  if (step === "FINAL_REVIEW") {
+    return lang === "ur"
+      ? "اپنا خفیہ ووٹ حتمی طور پر کاسٹ کرنے کے لیے انٹر دبائیں یا تصدیق بولیں، یا واپس جانے کے لیے اسکیپ دبائیں۔"
+      : "Press Enter or say Confirm to cast your secret ballot, or press Escape to go back.";
+  }
+  return lang === "ur"
+    ? "آپ کا ووٹ کامیابی سے محفوظ ہو چکا ہے۔ فوراً لاگ آؤٹ کرنے کے لیے انٹر یا ایل دبائیں۔"
+    : "Your vote is safely recorded. Press Enter or L to sign out immediately.";
 }
 
 export interface BallotCandidateSpeechInput {

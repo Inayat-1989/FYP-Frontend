@@ -27,8 +27,10 @@ import { ApiError } from "@/api/client";
 import { fetchElections, type ElectionRecord } from "@/api/elections";
 import {
   computeElectionResults,
+  fetchElectionConservationAudit,
   fetchElectionResults,
   fetchLiveTurnout,
+  type ElectionConservationReport,
   type ElectionResultsPayload,
   type LiveTurnoutSummary,
 } from "@/api/results";
@@ -47,6 +49,7 @@ export function AdminResultsPage() {
   const [elections, setElections] = useState<ElectionRecord[]>([]);
   const [selectedElectionId, setSelectedElectionId] = useState<string>("");
   const [turnout, setTurnout] = useState<LiveTurnoutSummary | null>(null);
+  const [conservation, setConservation] = useState<ElectionConservationReport | null>(null);
   const [results, setResults] = useState<ElectionResultsPayload | null>(null);
   const [embargoed, setEmbargoed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -72,8 +75,12 @@ export function AdminResultsPage() {
     setEmbargoed(false);
     setResults(null);
     try {
-      const turnoutData = await fetchLiveTurnout(electionId);
+      const [turnoutData, conservationData] = await Promise.all([
+        fetchLiveTurnout(electionId),
+        fetchElectionConservationAudit(electionId),
+      ]);
       setTurnout(turnoutData);
+      setConservation(conservationData);
 
       if (turnoutData.results_embargoed) {
         setEmbargoed(true);
@@ -446,6 +453,125 @@ export function AdminResultsPage() {
               </CardContent>
             </Card>
           )}
+
+          {/* 4-Way Vote Conservation & SHA-256 Ballot Chain Audit (F2-86 / ADR-024) */}
+          {conservation ? (
+            <Card>
+              <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <CardTitle>4-Way Vote Conservation &amp; Cryptographic Chain Audit</CardTitle>
+                  <CardDescription>
+                    Eligible Disabled Snapshot = Voted + Not Voted; Participations == Issuances == Anonymous Ballots ==
+                    Tallies; SHA-256 Ballot Chain verified.
+                  </CardDescription>
+                </div>
+                <Badge tone={conservation.all_checks_passed ? "emerald" : "crimson"} dot>
+                  {conservation.all_checks_passed ? "All 4 Invariants Verified" : "Discrepancy Detected"}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3">
+                    <div className="text-[11px] text-ink-muted">1. Roll Conservation</div>
+                    <div className="mt-1 flex items-center justify-between">
+                      <span className="text-xs font-semibold tabular-nums text-ink">
+                        {conservation.totals.voted_participation_count} + {conservation.totals.not_voted_eligible_count}{" "}
+                        = {conservation.totals.eligible_disabled_snapshot}
+                      </span>
+                      <Badge tone={conservation.invariants.roll_conservation_ok ? "emerald" : "crimson"}>
+                        {conservation.invariants.roll_conservation_ok ? "PASS" : "FAIL"}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3">
+                    <div className="text-[11px] text-ink-muted">2. Ballot-Box Conservation</div>
+                    <div className="mt-1 flex items-center justify-between">
+                      <span className="text-xs font-semibold tabular-nums text-ink">
+                        {conservation.totals.voted_participation_count} / {conservation.totals.ballot_issuance_count} /{" "}
+                        {conservation.totals.anonymous_ballot_count}
+                      </span>
+                      <Badge tone={conservation.invariants.box_conservation_ok ? "emerald" : "crimson"}>
+                        {conservation.invariants.box_conservation_ok ? "PASS" : "FAIL"}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3">
+                    <div className="text-[11px] text-ink-muted">3. Tally Conservation</div>
+                    <div className="mt-1 flex items-center justify-between">
+                      <span className="text-xs font-semibold tabular-nums text-ink">
+                        {conservation.results_embargoed
+                          ? "Embargoed"
+                          : `${conservation.totals.candidate_tally_sum ?? 0} = ${conservation.totals.anonymous_ballot_count}`}
+                      </span>
+                      <Badge tone={conservation.invariants.tally_conservation_ok ? "emerald" : "crimson"}>
+                        {conservation.invariants.tally_conservation_ok ? "PASS" : "FAIL"}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[var(--radius-control)] border border-hairline bg-subtle/40 p-3">
+                    <div className="text-[11px] text-ink-muted">4. SHA-256 Ballot Chain</div>
+                    <div className="mt-1 flex items-center justify-between">
+                      <span className="text-xs font-semibold tabular-nums text-ink">
+                        {conservation.hash_chain.total_ballots_checked} ballots
+                      </span>
+                      <Badge tone={conservation.invariants.hash_chain_ok ? "emerald" : "crimson"}>
+                        {conservation.invariants.hash_chain_ok ? "SEALED" : "BROKEN"}
+                      </Badge>
+                    </div>
+                  </div>
+                </div>
+
+                {conservation.constituencies.length > 0 ? (
+                  <div className="overflow-x-auto rounded-[var(--radius-control)] border border-hairline">
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="border-b border-hairline bg-subtle text-[11px] font-medium text-ink-muted">
+                        <tr>
+                          <th className="px-3 py-2">Constituency</th>
+                          <th className="px-3 py-2 text-right">Eligible Snapshot</th>
+                          <th className="px-3 py-2 text-right">Voted</th>
+                          <th className="px-3 py-2 text-right">Not Voted</th>
+                          <th className="px-3 py-2 text-right">Issuances</th>
+                          <th className="px-3 py-2 text-right">Ballots</th>
+                          <th className="px-3 py-2 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-hairline">
+                        {conservation.constituencies.map((row) => (
+                          <tr key={row.election_constituency_id}>
+                            <td className="px-3 py-2 font-medium text-ink">
+                              {row.constituency_code} ({row.assembly_type})
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink">
+                              {row.eligible_disabled_snapshot}
+                              {row.snapshot_frozen ? (
+                                <span className="ml-1 text-[10px] text-brand">frozen</span>
+                              ) : null}
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink">
+                              {row.voted_participation_count}
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink-secondary">
+                              {row.not_voted_eligible_count}
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink">{row.ballot_issuance_count}</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-ink">{row.anonymous_ballot_count}</td>
+                            <td className="px-3 py-2 text-right">
+                              <Badge tone={row.all_checks_passed ? "emerald" : "crimson"}>
+                                {row.all_checks_passed ? "Verified" : "Check Failed"}
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
         </>
       ) : null}
     </div>

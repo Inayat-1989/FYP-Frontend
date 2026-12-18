@@ -18,6 +18,7 @@ import {
   createCitizen,
   fetchBiometricCredentials,
   fetchBlockCodes,
+  fetchBlockSerialAssignments,
   fetchCitizens,
   fetchElectionVoters,
   fetchVotersSummary,
@@ -27,16 +28,19 @@ import {
   verifyBiometricRegister,
   type BiometricCredentialRecord,
   type BlockCodeRecord,
+  type BlockSerialAssignmentRecord,
   type ElectionVoterRecord,
   type NadraCitizenRecord,
   type PreferredLanguage,
   type VotersSummary,
 } from "@/api/voters";
+import { DetailInspectorDrawer, formatInspectorDate } from "@/components/admin/DetailInspectorDrawer";
 import { KpiStatCard } from "@/components/admin/KpiStatCard";
 import { ErrorBanner } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Drawer } from "@/components/ui/Drawer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAdminAuth } from "@/context/AdminAuthContext";
@@ -50,7 +54,13 @@ import {
   sanitizeUrduText,
 } from "@/lib/validators";
 
-type ActiveTab = "citizens" | "credentials" | "voters";
+type ActiveTab = "citizens" | "credentials" | "voters" | "serials";
+
+type InspectVoterEntity =
+  | { kind: "citizen"; record: NadraCitizenRecord }
+  | { kind: "credential"; record: BiometricCredentialRecord }
+  | { kind: "voter"; record: ElectionVoterRecord }
+  | { kind: "serial"; record: BlockSerialAssignmentRecord };
 
 export function AdminVotersPage() {
   const { isElectionManagerOrAbove } = useAdminAuth();
@@ -60,6 +70,7 @@ export function AdminVotersPage() {
   const [citizens, setCitizens] = useState<PaginatedResponse<NadraCitizenRecord> | null>(null);
   const [credentials, setCredentials] = useState<PaginatedResponse<BiometricCredentialRecord> | null>(null);
   const [voters, setVoters] = useState<PaginatedResponse<ElectionVoterRecord> | null>(null);
+  const [blockSerials, setBlockSerials] = useState<PaginatedResponse<BlockSerialAssignmentRecord> | null>(null);
   const [blockCodes, setBlockCodes] = useState<BlockCodeRecord[]>([]);
 
   const [page, setPage] = useState(1);
@@ -79,12 +90,22 @@ export function AdminVotersPage() {
   const [serialNumberStr, setSerialNumberStr] = useState("1");
   const [isDisabled, setIsDisabled] = useState(true);
   const [preferredLanguage, setPreferredLanguage] = useState<PreferredLanguage>("ur");
-  const [formValidationError, setFormValidationError] = useState<string | null>(null);
+  const [createDrawerError, setCreateDrawerError] = useState<unknown>(null);
   const [creating, setCreating] = useState(false);
 
   const [enrollTarget, setEnrollTarget] = useState<NadraCitizenRecord | null>(null);
   const [deviceLabel, setDeviceLabel] = useState("Laptop Windows Hello Fingerprint");
   const [enrolling, setEnrolling] = useState(false);
+  const [enrollDrawerError, setEnrollDrawerError] = useState<unknown>(null);
+
+  // Themed Confirm Dialogs (F2-85)
+  const [deceasedTarget, setDeceasedTarget] = useState<NadraCitizenRecord | null>(null);
+  const [revokeCredTarget, setRevokeCredTarget] = useState<BiometricCredentialRecord | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<unknown>(null);
+
+  // Row-click Side Detail Inspector (F2-88)
+  const [inspectItem, setInspectItem] = useState<InspectVoterEntity | null>(null);
 
   const loadSummaryAndBlocks = useCallback(async () => {
     try {
@@ -109,8 +130,10 @@ export function AdminVotersPage() {
         setCitizens(await fetchCitizens(query));
       } else if (activeTab === "credentials") {
         setCredentials(await fetchBiometricCredentials(query));
-      } else {
+      } else if (activeTab === "voters") {
         setVoters(await fetchElectionVoters(query));
+      } else {
+        setBlockSerials(await fetchBlockSerialAssignments(query));
       }
     } catch (err) {
       setError(err);
@@ -129,34 +152,33 @@ export function AdminVotersPage() {
 
   async function handleCreateCitizen(event: FormEvent) {
     event.preventDefault();
-    setFormValidationError(null);
+    setCreateDrawerError(null);
 
     if (cnicDigits.length !== 13) {
-      setFormValidationError("CNIC must contain exactly 13 digits.");
+      setCreateDrawerError(new Error("CNIC must contain exactly 13 digits."));
       return;
     }
     const trimmedName = fullName.trim();
     if (trimmedName.length < 2) {
-      setFormValidationError("Full Name (English) must be at least 2 alphabetic characters.");
+      setCreateDrawerError(new Error("Full Name (English) must be at least 2 alphabetic characters."));
       return;
     }
     const trimmedCity = city.trim();
     if (trimmedCity.length < 2) {
-      setFormValidationError("City must be at least 2 alphabetic characters.");
+      setCreateDrawerError(new Error("City must be at least 2 alphabetic characters."));
       return;
     }
     const serialNum = Number.parseInt(serialNumberStr, 10);
     if (!Number.isFinite(serialNum) || serialNum < 1 || serialNum > 999999) {
-      setFormValidationError("Serial number must be a whole number between 1 and 999,999.");
+      setCreateDrawerError(new Error("Serial number must be a whole number between 1 and 999,999."));
       return;
     }
     if (!blockCodeId) {
-      setFormValidationError("Please select a valid Block Code.");
+      setCreateDrawerError(new Error("Please select a valid Block Code."));
       return;
     }
 
     setCreating(true);
-    setError(null);
     try {
       const created = await createCitizen({
         cnic: formatCnicMasked(cnicDigits),
@@ -175,45 +197,59 @@ export function AdminVotersPage() {
       setFullName("");
       setFullNameUr("");
       setSerialNumberStr("1");
-      setFormValidationError(null);
+      setCreateDrawerError(null);
       toast.success(`Registered citizen '${created.full_name}' (${created.masked_cnic}).`);
       await Promise.all([loadSummaryAndBlocks(), loadTabData()]);
     } catch (err) {
-      setError(err);
+      // EVOT-89: Surface API errors (e.g. DUPLICATE_BLOCK_SERIAL_NUMBER / DUPLICATE_CITIZEN_CNIC) inside open drawer
+      setCreateDrawerError(err);
     } finally {
       setCreating(false);
     }
   }
 
-  async function handleMarkDeceased(citizen: NadraCitizenRecord) {
-    if (!window.confirm(`Mark "${citizen.full_name}" as deceased? Any active voter sessions will be revoked.`)) {
-      return;
-    }
-    setError(null);
+  async function confirmMarkDeceased() {
+    if (!deceasedTarget) return;
+    setConfirmBusy(true);
+    setConfirmError(null);
     try {
-      const updated = await updateCitizen(citizen.id, { is_deceased: true, civil_status: "DECEASED" });
+      const updated = await updateCitizen(deceasedTarget.id, { is_deceased: true, civil_status: "DECEASED" });
       toast.success(`Marked '${updated.full_name}' as deceased.`);
+      setDeceasedTarget(null);
+      if (inspectItem?.kind === "citizen" && inspectItem.record.id === updated.id) {
+        setInspectItem({ kind: "citizen", record: updated });
+      }
       await Promise.all([loadSummaryAndBlocks(), loadTabData()]);
     } catch (err) {
-      setError(err);
+      setConfirmError(err);
+    } finally {
+      setConfirmBusy(false);
     }
   }
 
-  async function handleRevokeCredential(cred: BiometricCredentialRecord) {
-    setError(null);
+  async function confirmRevokeCredential() {
+    if (!revokeCredTarget) return;
+    setConfirmBusy(true);
+    setConfirmError(null);
     try {
-      await revokeBiometricCredential(cred.id);
-      toast.success(`Revoked biometric credential for ${cred.citizen_name}.`);
+      const updated = await revokeBiometricCredential(revokeCredTarget.id);
+      toast.success(`Revoked biometric credential for ${revokeCredTarget.citizen_name}.`);
+      setRevokeCredTarget(null);
+      if (inspectItem?.kind === "credential" && inspectItem.record.id === updated.id) {
+        setInspectItem({ kind: "credential", record: updated });
+      }
       await Promise.all([loadSummaryAndBlocks(), loadTabData()]);
     } catch (err) {
-      setError(err);
+      setConfirmError(err);
+    } finally {
+      setConfirmBusy(false);
     }
   }
 
   async function handleEnrollWebAuthn() {
     if (!enrollTarget) return;
     setEnrolling(true);
-    setError(null);
+    setEnrollDrawerError(null);
     try {
       const opts = await requestBiometricRegisterOptions(enrollTarget.id);
       const attestation = await performWebAuthnRegistration(opts.public_key_options);
@@ -224,17 +260,24 @@ export function AdminVotersPage() {
         device_label: deviceLabel.trim() || "Laptop Fingerprint Sensor",
       });
       setEnrollTarget(null);
+      setEnrollDrawerError(null);
       toast.success(`Enrolled laptop fingerprint for '${saved.citizen_name}'.`);
       await Promise.all([loadSummaryAndBlocks(), loadTabData()]);
     } catch (err) {
-      setError(err);
+      setEnrollDrawerError(err);
     } finally {
       setEnrolling(false);
     }
   }
 
   const activePagination =
-    activeTab === "citizens" ? citizens : activeTab === "credentials" ? credentials : voters;
+    activeTab === "citizens"
+      ? citizens
+      : activeTab === "credentials"
+        ? credentials
+        : activeTab === "voters"
+          ? voters
+          : blockSerials;
 
   return (
     <div className="space-y-5">
@@ -329,6 +372,16 @@ export function AdminVotersPage() {
               >
                 Election Voters
               </Button>
+              <Button
+                variant={activeTab === "serials" ? "primary" : "secondary"}
+                size="sm"
+                onClick={() => {
+                  setActiveTab("serials");
+                  setPage(1);
+                }}
+              >
+                Block Serials
+              </Button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -391,7 +444,11 @@ export function AdminVotersPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {citizens.results.map((c) => (
-                      <tr key={c.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={c.id}
+                        onClick={() => setInspectItem({ kind: "citizen", record: c })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3">
                           <div className="font-semibold text-ink">{c.full_name}</div>
                           <div className="text-[11px] text-ink-muted">
@@ -412,21 +469,27 @@ export function AdminVotersPage() {
                             {c.is_deceased ? <Badge tone="crimson">Deceased</Badge> : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                           {isElectionManagerOrAbove && !c.is_deceased ? (
                             <div className="flex flex-wrap items-center justify-end gap-1.5">
                               <Button
                                 variant="secondary"
                                 size="sm"
                                 leftIcon={<Fingerprint />}
-                                onClick={() => setEnrollTarget(c)}
+                                onClick={() => {
+                                  setEnrollDrawerError(null);
+                                  setEnrollTarget(c);
+                                }}
                               >
                                 Enroll
                               </Button>
                               <Button
                                 variant="danger-outline"
                                 size="sm"
-                                onClick={() => void handleMarkDeceased(c)}
+                                onClick={() => {
+                                  setConfirmError(null);
+                                  setDeceasedTarget(c);
+                                }}
                               >
                                 Mark Deceased
                               </Button>
@@ -466,7 +529,11 @@ export function AdminVotersPage() {
                   </thead>
                   <tbody className="divide-y divide-hairline">
                     {credentials.results.map((cred) => (
-                      <tr key={cred.id} className="hover:bg-subtle/40">
+                      <tr
+                        key={cred.id}
+                        onClick={() => setInspectItem({ kind: "credential", record: cred })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
                         <td className="px-4 py-3">
                           <div className="font-semibold text-ink">{cred.citizen_name}</div>
                           <div className="text-[11px] text-ink-muted tabular-nums">{cred.citizen_masked_cnic}</div>
@@ -484,12 +551,15 @@ export function AdminVotersPage() {
                           </Badge>
                           <div className="mt-1 text-[11px] text-ink-muted tabular-nums">Sign count: {cred.sign_count}</div>
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                           {isElectionManagerOrAbove && cred.is_active_credential ? (
                             <Button
                               variant="danger-outline"
                               size="sm"
-                              onClick={() => void handleRevokeCredential(cred)}
+                              onClick={() => {
+                                setConfirmError(null);
+                                setRevokeCredTarget(cred);
+                              }}
                             >
                               Revoke
                             </Button>
@@ -505,12 +575,64 @@ export function AdminVotersPage() {
                 </table>
               </div>
             )
-          ) : !voters || voters.results.length === 0 ? (
+          ) : activeTab === "voters" ? (
+            !voters || voters.results.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<ShieldCheck />}
+                  title="No materialized election voters yet"
+                  description="Eligible voters are materialized automatically when an election is scheduled or opened."
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="border-b border-hairline bg-subtle text-[11px] font-medium text-ink-muted">
+                    <tr>
+                      <th className="px-4 py-2.5">Election</th>
+                      <th className="px-4 py-2.5">Citizen</th>
+                      <th className="px-4 py-2.5">NA Constituency</th>
+                      <th className="px-4 py-2.5">PA Constituency</th>
+                      <th className="px-4 py-2.5">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {voters.results.map((v) => (
+                      <tr
+                        key={v.id}
+                        onClick={() => setInspectItem({ kind: "voter", record: v })}
+                        className="cursor-pointer transition-colors hover:bg-subtle/60"
+                      >
+                        <td className="px-4 py-3 font-semibold text-ink whitespace-nowrap tabular-nums">
+                          {v.election_code}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-ink">{v.citizen_name}</div>
+                          <div className="text-[11px] text-ink-muted tabular-nums">{v.citizen_masked_cnic}</div>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">
+                          <div className="font-medium text-ink">{v.na_constituency_code}</div>
+                          <div className="text-[11px] text-ink-muted">{v.na_polling_station_code ?? "—"}</div>
+                        </td>
+                        <td className="px-4 py-3 tabular-nums">
+                          <div className="font-medium text-ink">{v.pa_constituency_code}</div>
+                          <div className="text-[11px] text-ink-muted">{v.pa_polling_station_code ?? "—"}</div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <Badge tone="emerald">{v.voter_status}</Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : !blockSerials || blockSerials.results.length === 0 ? (
             <div className="p-6">
               <EmptyState
-                icon={<ShieldCheck />}
-                title="No materialized election voters yet"
-                description="Eligible voters are materialized automatically when an election is scheduled or opened."
+                icon={<Users />}
+                title="No assigned block serial numbers"
+                description="Each registered citizen automatically reserves a unique (block_code, serial_number) entry."
               />
             </div>
           ) : (
@@ -518,33 +640,32 @@ export function AdminVotersPage() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="border-b border-hairline bg-subtle text-[11px] font-medium text-ink-muted">
                   <tr>
-                    <th className="px-4 py-2.5">Election</th>
-                    <th className="px-4 py-2.5">Citizen</th>
-                    <th className="px-4 py-2.5">NA Constituency</th>
-                    <th className="px-4 py-2.5">PA Constituency</th>
-                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Block Code</th>
+                    <th className="px-4 py-2.5">Serial #</th>
+                    <th className="px-4 py-2.5">Assigned Citizen</th>
+                    <th className="px-4 py-2.5">Masked CNIC</th>
+                    <th className="px-4 py-2.5">Assigned At</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline">
-                  {voters.results.map((v) => (
-                    <tr key={v.id} className="hover:bg-subtle/40">
-                      <td className="px-4 py-3 font-semibold text-ink whitespace-nowrap tabular-nums">
-                        {v.election_code}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="font-semibold text-ink">{v.citizen_name}</div>
-                        <div className="text-[11px] text-ink-muted tabular-nums">{v.citizen_masked_cnic}</div>
-                      </td>
-                      <td className="px-4 py-3 tabular-nums">
-                        <div className="font-medium text-ink">{v.na_constituency_code}</div>
-                        <div className="text-[11px] text-ink-muted">{v.na_polling_station_code ?? "—"}</div>
-                      </td>
-                      <td className="px-4 py-3 tabular-nums">
-                        <div className="font-medium text-ink">{v.pa_constituency_code}</div>
-                        <div className="text-[11px] text-ink-muted">{v.pa_polling_station_code ?? "—"}</div>
+                  {blockSerials.results.map((bs) => (
+                    <tr
+                      key={bs.id}
+                      onClick={() => setInspectItem({ kind: "serial", record: bs })}
+                      className="cursor-pointer transition-colors hover:bg-subtle/60"
+                    >
+                      <td className="px-4 py-3 font-semibold text-ink tabular-nums whitespace-nowrap">
+                        {bs.block_code_value}
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
-                        <Badge tone="emerald">{v.voter_status}</Badge>
+                        <Badge tone="brand" className="tabular-nums">
+                          #{bs.serial_number}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-ink">{bs.citizen_name}</td>
+                      <td className="px-4 py-3 text-ink-secondary tabular-nums">{bs.citizen_masked_cnic}</td>
+                      <td className="px-4 py-3 text-ink-muted tabular-nums whitespace-nowrap">
+                        {new Date(bs.created_at).toLocaleString()}
                       </td>
                     </tr>
                   ))}
@@ -590,17 +711,13 @@ export function AdminVotersPage() {
         open={showCreate}
         onOpenChange={(open) => {
           setShowCreate(open);
-          if (!open) setFormValidationError(null);
+          if (!open) setCreateDrawerError(null);
         }}
         title="Register NADRA Citizen"
-        description="CNIC is encrypted and hashed before storage. All fields are strictly validated."
+        description="CNIC is encrypted and hashed before storage. Serial numbers are unique per block."
       >
         <form onSubmit={(e) => void handleCreateCitizen(e)} className="space-y-4" noValidate>
-          {formValidationError ? (
-            <div role="alert" className="rounded-[var(--radius-control)] border border-danger-border bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
-              {formValidationError}
-            </div>
-          ) : null}
+          <ErrorBanner error={createDrawerError} />
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="min-w-0 space-y-1.5">
@@ -621,7 +738,7 @@ export function AdminVotersPage() {
                 value={formatCnicMasked(cnicDigits)}
                 onChange={(e) => {
                   setCnicDigits(sanitizeCnicDigits(e.target.value));
-                  setFormValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs tabular-nums text-ink focus:border-brand"
@@ -657,7 +774,7 @@ export function AdminVotersPage() {
                 value={fullName}
                 onChange={(e) => {
                   setFullName(sanitizeEnglishName(e.target.value));
-                  setFormValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
@@ -712,7 +829,7 @@ export function AdminVotersPage() {
                 value={city}
                 onChange={(e) => {
                   setCity(sanitizeLocationName(e.target.value));
-                  setFormValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
@@ -728,7 +845,10 @@ export function AdminVotersPage() {
               <select
                 id="cit-block"
                 value={blockCodeId}
-                onChange={(e) => setBlockCodeId(e.target.value)}
+                onChange={(e) => {
+                  setBlockCodeId(e.target.value);
+                  setCreateDrawerError(null);
+                }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink"
               >
@@ -752,7 +872,7 @@ export function AdminVotersPage() {
                 value={serialNumberStr}
                 onChange={(e) => {
                   setSerialNumberStr(sanitizePositiveIntString(e.target.value, 6));
-                  setFormValidationError(null);
+                  setCreateDrawerError(null);
                 }}
                 required
                 className="ds-focus h-9 w-full min-w-0 rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs tabular-nums text-ink focus:border-brand"
@@ -811,13 +931,20 @@ export function AdminVotersPage() {
       {/* Enroll Fingerprint Drawer */}
       <Drawer
         open={Boolean(enrollTarget)}
-        onOpenChange={(open) => !open && setEnrollTarget(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEnrollTarget(null);
+            setEnrollDrawerError(null);
+          }
+        }}
         title="Enroll Laptop Fingerprint"
         description={
           enrollTarget ? `${enrollTarget.full_name} (${enrollTarget.masked_cnic})` : undefined
         }
       >
         <div className="space-y-4">
+          <ErrorBanner error={enrollDrawerError} />
+
           <div className="space-y-1.5">
             <label htmlFor="enroll-device-label" className="block text-xs font-medium text-ink-secondary">
               Device Label
@@ -828,7 +955,10 @@ export function AdminVotersPage() {
               minLength={2}
               maxLength={100}
               value={deviceLabel}
-              onChange={(e) => setDeviceLabel(e.target.value.slice(0, 100))}
+              onChange={(e) => {
+                setDeviceLabel(e.target.value.slice(0, 100));
+                setEnrollDrawerError(null);
+              }}
               className="ds-focus h-9 w-full rounded-[var(--radius-control)] border border-border-strong bg-card px-3 text-xs text-ink focus:border-brand"
             />
             <p className="text-[11px] text-ink-muted">
@@ -852,6 +982,263 @@ export function AdminVotersPage() {
           </div>
         </div>
       </Drawer>
+
+      {/* Themed Confirm Dialog: Mark Deceased (F2-85) */}
+      <ConfirmDialog
+        open={Boolean(deceasedTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeceasedTarget(null);
+            setConfirmError(null);
+          }
+        }}
+        title="Mark Citizen as Deceased"
+        description="This immediately blocks voter login and revokes any active voting sessions."
+        details={
+          deceasedTarget ? (
+            <span>
+              Mark <strong>{deceasedTarget.full_name}</strong> ({deceasedTarget.masked_cnic}) as deceased? Any active
+              voter sessions for this citizen will be immediately revoked while preserving historical records.
+            </span>
+          ) : null
+        }
+        confirmLabel="Confirm Mark Deceased"
+        tone="danger"
+        loading={confirmBusy}
+        error={confirmError}
+        onConfirm={confirmMarkDeceased}
+      />
+
+      {/* Themed Confirm Dialog: Revoke Biometric Credential (F2-85) */}
+      <ConfirmDialog
+        open={Boolean(revokeCredTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRevokeCredTarget(null);
+            setConfirmError(null);
+          }
+        }}
+        title="Revoke Biometric Credential"
+        description="The citizen will need to re-enroll a fingerprint before biometric login."
+        details={
+          revokeCredTarget ? (
+            <span>
+              Revoke enrolled <strong>{revokeCredTarget.biometric_provider}</strong> credential for{" "}
+              <strong>{revokeCredTarget.citizen_name}</strong> ({revokeCredTarget.citizen_masked_cnic})?
+            </span>
+          ) : null
+        }
+        confirmLabel="Revoke Credential"
+        tone="danger"
+        loading={confirmBusy}
+        error={confirmError}
+        onConfirm={confirmRevokeCredential}
+      />
+
+      {/* Row-Click Side Detail Inspector Drawer (F2-88) */}
+      <DetailInspectorDrawer
+        open={Boolean(inspectItem)}
+        onOpenChange={(open) => !open && setInspectItem(null)}
+        title={
+          inspectItem?.kind === "citizen"
+            ? inspectItem.record.full_name
+            : inspectItem?.kind === "credential"
+              ? `Biometric — ${inspectItem.record.citizen_name}`
+              : inspectItem?.kind === "voter"
+                ? `${inspectItem.record.election_code} — ${inspectItem.record.citizen_name}`
+                : inspectItem?.kind === "serial"
+                  ? `${inspectItem.record.block_code_value} · Serial #${inspectItem.record.serial_number}`
+                  : "Record Details"
+        }
+        description={
+          inspectItem?.kind === "citizen"
+            ? "NADRA civil registry profile and voting eligibility."
+            : inspectItem?.kind === "credential"
+              ? "WebAuthn/FIDO2 public-key credential bound to permanent citizen."
+              : inspectItem?.kind === "voter"
+                ? "Election-scoped materialized voter and resolved polling stations."
+                : "Per-block unique serial number assignment."
+        }
+        badges={
+          inspectItem?.kind === "citizen" ? (
+            <>
+              <Badge tone={inspectItem.record.is_eligible_for_mvp_voting ? "emerald" : "neutral"}>
+                {inspectItem.record.is_eligible_for_mvp_voting ? "Eligible" : "Ineligible"}
+              </Badge>
+              {inspectItem.record.is_disabled ? <Badge tone="brand">Disabled</Badge> : null}
+              {inspectItem.record.is_deceased ? <Badge tone="crimson">Deceased</Badge> : null}
+            </>
+          ) : inspectItem?.kind === "credential" ? (
+            <>
+              <Badge tone="brand">{inspectItem.record.biometric_provider}</Badge>
+              <Badge tone={inspectItem.record.is_active_credential ? "emerald" : "crimson"}>
+                {inspectItem.record.is_active_credential ? "Active" : "Revoked"}
+              </Badge>
+            </>
+          ) : inspectItem?.kind === "voter" ? (
+            <Badge tone="emerald">{inspectItem.record.voter_status}</Badge>
+          ) : inspectItem?.kind === "serial" ? (
+            <Badge tone="brand">Serial #{inspectItem.record.serial_number}</Badge>
+          ) : null
+        }
+        sections={
+          inspectItem?.kind === "citizen"
+            ? [
+                {
+                  title: "Citizen Identity",
+                  fields: [
+                    { label: "Full Name (English)", value: inspectItem.record.full_name },
+                    { label: "Full Name (Urdu)", value: inspectItem.record.full_name_ur || "—", rtl: true },
+                    { label: "Masked CNIC", value: inspectItem.record.masked_cnic, tabular: true },
+                    { label: "Civil Status", value: inspectItem.record.civil_status },
+                    { label: "Preferred Language", value: inspectItem.record.preferred_language.toUpperCase() },
+                    { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true },
+                  ],
+                },
+                {
+                  title: "Geography & Block Serial",
+                  fields: [
+                    { label: "Province", value: inspectItem.record.province },
+                    { label: "City", value: inspectItem.record.city },
+                    { label: "District", value: inspectItem.record.district || "—" },
+                    { label: "Block Code", value: inspectItem.record.block_code_value, tabular: true },
+                    { label: "Serial Number", value: `#${inspectItem.record.serial_number}`, tabular: true },
+                  ],
+                },
+                {
+                  title: "Audit Attribution",
+                  fields: [
+                    { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                    { label: "Updated At", value: formatInspectorDate(inspectItem.record.updated_at), tabular: true },
+                    { label: "Created By (ID)", value: inspectItem.record.created_by ?? "System", tabular: true },
+                    { label: "Updated By (ID)", value: inspectItem.record.updated_by ?? "System", tabular: true },
+                  ],
+                },
+              ]
+            : inspectItem?.kind === "credential"
+              ? [
+                  {
+                    title: "Credential Metadata",
+                    fields: [
+                      { label: "Citizen", value: inspectItem.record.citizen_name },
+                      { label: "Masked CNIC", value: inspectItem.record.citizen_masked_cnic, tabular: true },
+                      { label: "Provider", value: inspectItem.record.biometric_provider },
+                      { label: "Device Label", value: inspectItem.record.device_label || "Platform Sensor" },
+                      { label: "Sign Count", value: inspectItem.record.sign_count, tabular: true },
+                      { label: "AAGUID", value: inspectItem.record.aaguid || "—", tabular: true },
+                      {
+                        label: "Credential ID",
+                        value: inspectItem.record.credential_id,
+                        copyValue: inspectItem.record.credential_id,
+                        tabular: true,
+                        fullWidth: true,
+                      },
+                    ],
+                  },
+                  {
+                    title: "Usage & Lifecycle",
+                    fields: [
+                      { label: "Last Used", value: formatInspectorDate(inspectItem.record.last_used_at), tabular: true },
+                      { label: "Revoked At", value: formatInspectorDate(inspectItem.record.revoked_at), tabular: true },
+                      { label: "Enrolled At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                      { label: "Updated At", value: formatInspectorDate(inspectItem.record.updated_at), tabular: true },
+                    ],
+                  },
+                ]
+              : inspectItem?.kind === "voter"
+                ? [
+                    {
+                      title: "Election Voter Scope",
+                      fields: [
+                        { label: "Election", value: inspectItem.record.election_code, tabular: true },
+                        { label: "Voter Status", value: inspectItem.record.voter_status },
+                        { label: "Citizen Name", value: inspectItem.record.citizen_name },
+                        { label: "Masked CNIC", value: inspectItem.record.citizen_masked_cnic, tabular: true },
+                        { label: "Record ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true, fullWidth: true },
+                      ],
+                    },
+                    {
+                      title: "Constituencies & Polling Stations",
+                      fields: [
+                        { label: "NA Constituency", value: inspectItem.record.na_constituency_code, tabular: true },
+                        { label: "NA Polling Station", value: inspectItem.record.na_polling_station_code ?? "Unassigned", tabular: true },
+                        { label: "PA Constituency", value: inspectItem.record.pa_constituency_code, tabular: true },
+                        { label: "PA Polling Station", value: inspectItem.record.pa_polling_station_code ?? "Unassigned", tabular: true },
+                      ],
+                    },
+                    {
+                      title: "Audit Attribution",
+                      fields: [
+                        { label: "Materialized At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                        { label: "Updated At", value: formatInspectorDate(inspectItem.record.updated_at), tabular: true },
+                      ],
+                    },
+                  ]
+                : inspectItem?.kind === "serial"
+                  ? [
+                      {
+                        title: "Block Serial Assignment",
+                        fields: [
+                          { label: "Block Code", value: inspectItem.record.block_code_value, tabular: true },
+                          { label: "Serial Number", value: `#${inspectItem.record.serial_number}`, tabular: true },
+                          { label: "Assigned Citizen", value: inspectItem.record.citizen_name },
+                          { label: "Masked CNIC", value: inspectItem.record.citizen_masked_cnic, tabular: true },
+                          { label: "Assignment ID", value: inspectItem.record.id, copyValue: inspectItem.record.id, tabular: true, fullWidth: true },
+                        ],
+                      },
+                      {
+                        title: "Audit Attribution",
+                        fields: [
+                          { label: "Created At", value: formatInspectorDate(inspectItem.record.created_at), tabular: true },
+                          { label: "Updated At", value: formatInspectorDate(inspectItem.record.updated_at), tabular: true },
+                        ],
+                      },
+                    ]
+                  : []
+        }
+        footer={
+          isElectionManagerOrAbove && inspectItem?.kind === "citizen" && !inspectItem.record.is_deceased ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Fingerprint />}
+                onClick={() => {
+                  const target = inspectItem.record;
+                  setInspectItem(null);
+                  setEnrollDrawerError(null);
+                  setEnrollTarget(target);
+                }}
+              >
+                Enroll Fingerprint
+              </Button>
+              <Button
+                variant="danger-outline"
+                size="sm"
+                onClick={() => {
+                  setConfirmError(null);
+                  setDeceasedTarget(inspectItem.record);
+                }}
+              >
+                Mark Deceased
+              </Button>
+            </div>
+          ) : isElectionManagerOrAbove &&
+            inspectItem?.kind === "credential" &&
+            inspectItem.record.is_active_credential ? (
+            <Button
+              variant="danger-outline"
+              size="sm"
+              onClick={() => {
+                setConfirmError(null);
+                setRevokeCredTarget(inspectItem.record);
+              }}
+            >
+              Revoke Credential
+            </Button>
+          ) : null
+        }
+      />
     </div>
   );
 }

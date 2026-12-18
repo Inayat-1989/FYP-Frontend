@@ -2,6 +2,7 @@ import {
   Award,
   BarChart3,
   Building2,
+  ClipboardCheck,
   Command as CommandIcon,
   ExternalLink,
   FileSpreadsheet,
@@ -66,6 +67,7 @@ const NAV_GROUPS: Array<{ title: string; items: NavItemConfig[] }> = [
   {
     title: "Governance",
     items: [
+      { to: "/admin/approvals", label: "Approvals Queue", icon: <ClipboardCheck /> },
       { to: "/admin/accounts", label: "Admin Accounts", icon: <Users />, superAdminOnly: true },
       { to: "/admin/audit", label: "Audit Trail", icon: <ScrollText />, superAdminOnly: true },
       { to: "/admin/security", label: "PIN & Sessions", icon: <ShieldCheck /> },
@@ -82,6 +84,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/admin/imports": "CSV Data Imports",
   "/admin/results": "Turnout & Results",
   "/admin/voters": "Citizens & Biometrics",
+  "/admin/approvals": "Approvals Queue",
   "/admin/accounts": "Admin Accounts",
   "/admin/audit": "Audit Log",
   "/admin/security": "Security",

@@ -298,6 +298,34 @@ body {
   font-synthesis: none;
 }
 
+/* Single Unified Urdu Font: EVERY RTL surface (including portaled Drawer, chat bubbles, inputs, buttons, alerts)
+   automatically renders in Gulzar Nastaliq — zero mixed Naskh/system Urdu fonts anywhere. */
+[dir="rtl"],
+[dir="rtl"] h1,
+[dir="rtl"] h2,
+[dir="rtl"] h3,
+[dir="rtl"] h4,
+[dir="rtl"] p,
+[dir="rtl"] span,
+[dir="rtl"] button,
+[dir="rtl"] input,
+[dir="rtl"] textarea,
+[dir="rtl"] label,
+[dir="rtl"] [role="alert"] {
+  font-family: var(--font-urdu);
+  font-weight: 400;
+  letter-spacing: 0;
+  font-synthesis: none;
+}
+
+/* Preserve clean Inter strictly for LTR fragments, numeric readouts, and keyboard shortcut badges inside RTL views */
+[dir="rtl"] [dir="ltr"],
+[dir="rtl"] [dir="ltr"] *,
+[dir="rtl"] .tabular-nums,
+[dir="rtl"] kbd {
+  font-family: var(--font-sans);
+}
+
 .ds-scaled {
   font-size: calc(1rem * var(--booth-scale));
 }

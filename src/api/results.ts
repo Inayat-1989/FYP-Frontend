@@ -80,6 +80,62 @@ export function fetchElectionResults(electionId: string): Promise<ElectionResult
   });
 }
 
+export interface ConservationConstituencyRow {
+  election_constituency_id: string;
+  constituency_code: string;
+  constituency_name: string;
+  assembly_type: AssemblyType;
+  snapshot_frozen: boolean;
+  snapshot_hash_sha256: string | null;
+  eligible_disabled_snapshot: number;
+  voted_participation_count: number;
+  not_voted_eligible_count: number;
+  ballot_issuance_count: number;
+  anonymous_ballot_count: number;
+  candidate_tally_sum: number | null;
+  roll_conservation_ok: boolean;
+  box_conservation_ok: boolean;
+  tally_conservation_ok: boolean;
+  hash_chain_ok: boolean;
+  all_checks_passed: boolean;
+}
+
+export interface ElectionConservationReport {
+  generated_at: string;
+  election_id: string;
+  election_code: string;
+  election_status: string;
+  results_embargoed: boolean;
+  snapshot_captured: boolean;
+  totals: {
+    eligible_disabled_snapshot: number;
+    voted_participation_count: number;
+    not_voted_eligible_count: number;
+    ballot_issuance_count: number;
+    anonymous_ballot_count: number;
+    candidate_tally_sum: number | null;
+  };
+  invariants: {
+    roll_conservation_ok: boolean;
+    box_conservation_ok: boolean;
+    tally_conservation_ok: boolean;
+    hash_chain_ok: boolean;
+  };
+  hash_chain: {
+    valid: boolean;
+    total_ballots_checked: number;
+    broken_links: Array<Record<string, unknown>>;
+  };
+  all_checks_passed: boolean;
+  constituencies: ConservationConstituencyRow[];
+}
+
+export function fetchElectionConservationAudit(electionId: string): Promise<ElectionConservationReport> {
+  return apiRequest<ElectionConservationReport>(`/results/elections/${electionId}/conservation/`, {
+    method: "GET",
+  });
+}
+
 export function computeElectionResults(electionId: string): Promise<ElectionResultsPayload> {
   return apiRequest<ElectionResultsPayload>(`/results/elections/${electionId}/compute/`, {
     method: "POST",
